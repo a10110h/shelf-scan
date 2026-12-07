@@ -86,7 +86,7 @@ button:focus-visible{outline:3px solid #ffd60a;outline-offset:2px}
 <script>
 {
 const $ = (id) => document.getElementById(id);
-const VERSION = 'scan-7';
+const VERSION = 'scan-8';
 // Only these places may receive results (the Safeway Run page and the test page).
 const BACK_OK = /^https:\/\/claude\.ai\/artifact\/[A-Za-z0-9_-]+$/;
 const TEST_BACK = 'https://claude.ai/artifact/GKnBoMAsvG3upNoPJqkgg5';
@@ -131,11 +131,11 @@ async function getReader() {
 
 // ---- scan state ----
 const seen = {};            // tag -> { t, st, n, first, last, crop, cropW, box }
-let stream = null, track = null, running = false, wake = null, frames = 0, detMs = 0, t0 = 0, fastUntil = 0, spin = 0, sharpOn = false, detErr = '';
+let stream = null, track = null, running = false, wake = null, frames = 0, detMs = 0, t0 = 0, fastUntil = 0, spin = 0, sharpOn = false, detErr = '', raw = 0;
 const diag = { ua: navigator.userAgent };
 // Each frame is copied into fc, shrunk to at most 2560 wide, and read there. 12-07 on the Pixel 8 Pro:
 // - a full 4K copy into a CPU canvas cost ~350 ms a frame (56 frames in 24 s);
-// - reading the <video> itself read NOTHING (242 frames, 0 tags).
+// - reading the <video> itself read NOTHING (242 frames, 0 tags); so did a GPU canvas (scan-7).
 // Tags there were 750-910 px wide at 4K, so 2560 keeps them ~500 px (reads need ~260-320).
 const fc = document.createElement('canvas'); let fg = null; const src = fc; const MAXW = 2560;
 const ov = $('ov'), og = ov.getContext('2d'), v = $('cam');
@@ -189,13 +189,14 @@ async function loop() {
     const kk = Math.min(1, MAXW / v.videoWidth), fw = Math.round(v.videoWidth * kk), fh = Math.round(v.videoHeight * kk);
     if (fc.width !== fw || fc.height !== fh) { fc.width = fw; fc.height = fh; fg = null; }
     const a = performance.now(); let hits = [];
-    fg = fg || fc.getContext('2d', readerName === 'built-in' ? {} : { willReadFrequently: true });
+    // Must be a CPU canvas (willReadFrequently): on the Pixel the built-in reader saw nothing in a GPU canvas or the <video>.
+    fg = fg || fc.getContext('2d', { willReadFrequently: true });
     fg.drawImage(v, 0, 0, fw, fh);
     try { hits = await detector.detect(fc); } catch (e) { detErr = String(e && e.message || e); }
     const now = performance.now(); detMs += now - a; frames++;
     for (const h of hits) onHit(h.rawValue, h.boundingBox, now);
     draw(now);
-    $('sub').textContent = `${Math.round((now - t0) / 1000)}s · ${Math.round(detMs / frames)}ms`;
+    raw += hits.length; $('sub').textContent = `${Math.round((now - t0) / 1000)}s · ${Math.round(detMs / frames)}ms · ${raw} reads` + (detErr ? ' · ' + detErr.slice(0, 40) : '');
     const msg = now < fastUntil ? 'Slow down' : innerHeight > innerWidth ? 'Turn the phone sideways' : '';
     $('warn').textContent = msg; $('warn').style.display = msg ? 'block' : 'none';
   }
