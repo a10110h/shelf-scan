@@ -55,6 +55,7 @@ button:focus-visible{outline:3px solid #ffd60a;outline-offset:2px}
   <button class="ghost" id="doneStart" hidden>Done · send what I have</button>
   <p class="hint" id="err"></p>
   <button class="ghost" id="resend" hidden>Send the last scan again</button>
+  <button class="ghost" id="resendLite" hidden>Send the last scan without pictures</button>
 </div>
 
 <div id="top" class="bar" hidden>
@@ -84,7 +85,7 @@ button:focus-visible{outline:3px solid #ffd60a;outline-offset:2px}
 <script>
 {
 const $ = (id) => document.getElementById(id);
-const VERSION = 'scan-2';
+const VERSION = 'scan-3';
 // Only these places may receive results (the Safeway Run page and the test page).
 const BACK_OK = /^https:\/\/claude\.ai\/artifact\/[A-Za-z0-9_-]+$/;
 const TEST_BACK = 'https://claude.ai/artifact/GKnBoMAsvG3upNoPJqkgg5';
@@ -107,7 +108,7 @@ const TAGS = hand ? (hand.tags || {}) : TEST_TAGS;
 const BACK = hand && BACK_OK.test(hand.back || '') ? hand.back : TEST_BACK;
 const store = hand ? { id: hand.store || null, name: hand.storeName || '' } : { id: 'test', name: 'Test shelf' };
 $('who').textContent = hand ? `${store.name || 'Store ' + store.id}: ${Object.values(TAGS).filter((x) => x === 's').length} sold-out tags loaded.` : 'Test mode: point it at the test shelf on the laptop.';
-if (localStorage.getItem('lastScan')) $('resend').hidden = false;
+if (localStorage.getItem('lastScan')) { $('resend').hidden = false; $('resendLite').hidden = false; }
 
 // ---- reader: the phone's own (Android Chrome) or the bundled zxing-wasm backup ----
 let detector = null, readerName = '';
@@ -276,6 +277,7 @@ function send(p) {
 $('doneStart').onclick = () => $('done').onclick();
 $('send').onclick = () => send(JSON.parse(localStorage.getItem('lastScan')));
 $('resend').onclick = () => send(JSON.parse(localStorage.getItem('lastScan')));
+$('resendLite').onclick = () => { const p = JSON.parse(localStorage.getItem('lastScan')); p.crops = {}; send(p); };
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 }
