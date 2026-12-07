@@ -77,7 +77,8 @@ button:focus-visible{outline:3px solid #ffd60a;outline-offset:2px}
   <h1 id="sumH"></h1>
   <p id="sumP"></p>
   <div class="list" id="sumList"></div>
-  <button class="big go" id="send">Send to Safeway Run</button>
+  <button class="big go" id="send">Copy &amp; open Safeway Run</button>
+  <p class="hint">Then on that page: tap the paste box, then Paste.</p>
   <button class="ghost" id="again">Scan more</button>
   <p class="hint" id="sendNote"></p>
 </div>
@@ -85,7 +86,7 @@ button:focus-visible{outline:3px solid #ffd60a;outline-offset:2px}
 <script>
 {
 const $ = (id) => document.getElementById(id);
-const VERSION = 'scan-4';
+const VERSION = 'scan-5';
 // Only these places may receive results (the Safeway Run page and the test page).
 const BACK_OK = /^https:\/\/claude\.ai\/artifact\/[A-Za-z0-9_-]+$/;
 const TEST_BACK = 'https://claude.ai/artifact/GKnBoMAsvG3upNoPJqkgg5';
@@ -267,23 +268,24 @@ function compact(p) {
   const meta = ['ss3', Math.round(Date.parse(p.at) / 1000).toString(36), String(p.store || 'na').replace(/[^A-Za-z0-9]/g, ''), p.secs | 0, p.frames | 0, p.msPerFrame | 0, (p.w | 0) + 'x' + (p.h | 0), p.reader === 'built-in' ? 'b' : 'z', fl];
   return meta.concat((p.tags || []).map((t) => t.t + t.st + (t.n | 0).toString(36) + 'w' + (t.bw | 0).toString(36))).join('-');
 }
-function send(p) {
-  const url = BACK + '#' + compact(p);
-  try { localStorage.setItem('lastLink', url); } catch (e) {}
-  $('sendNote').textContent = 'Opening the Safeway Run page…';
-  location.href = url;
-}
+// The scan goes to the claude.ai page by YOUR paste: claude.ai strips data from links (12-07 phone tests: #scan=...
+// and #ss3-... both arrived empty) and pages there cannot read the clipboard, but a paste always works.
+// Code = SS4:<numbers>&c=<tag>.<picture>...&end=1 (numbers first, each picture stands alone, capped at CAP).
 const CAP = 300 * 1024;
-function sendOld(p) {
+function code(p) {
   const { crops, ...meta } = p, order = [...(p.tags || [])].sort((a, b) => (a.st === 's' ? 0 : 1) - (b.st === 's' ? 0 : 1));
-  let url = BACK + '#scan=' + b64u.enc(JSON.stringify(meta)), left = 0;
+  let s = 'SS4:' + b64u.enc(JSON.stringify(meta)), left = 0;
   for (const t of order) { const c = crops && crops[t.t]; if (!c) continue; const part = '&c=' + t.t + '.' + c.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-    if (url.length + part.length > CAP) { left++; continue; } url += part; }
-  if (left) url += '&left=' + left;
-  url += '&end=1';
-  try { localStorage.setItem('lastLink', url); } catch (e) {}
-  $('sendNote').textContent = `Opening Safeway Run (${Math.round(url.length / 1024)} KB of results)…`;
-  location.href = url;
+    if (s.length + part.length > CAP) { left++; continue; } s += part; }
+  if (left) s += '&left=' + left;
+  return s + '&end=1';
+}
+async function send(p) {
+  const c = code(p); try { localStorage.setItem('lastCode', c); } catch (e) {}
+  try { await navigator.clipboard.writeText(c); }
+  catch (e) { $('sendNote').textContent = 'Could not copy the scan (' + (e && e.name || e) + '). Tap Send again.'; return; }
+  $('sendNote').textContent = 'Copied. On the page that opens: tap the box, then Paste.';
+  setTimeout(() => { location.href = BACK + '#' + compact(p); }, 700);
 }
 $('doneStart').onclick = () => $('done').onclick();
 $('send').onclick = () => send(JSON.parse(localStorage.getItem('lastScan')));
