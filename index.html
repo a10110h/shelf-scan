@@ -86,7 +86,7 @@ button:focus-visible{outline:3px solid #ffd60a;outline-offset:2px}
 <script>
 {
 const $ = (id) => document.getElementById(id);
-const VERSION = 'scan-6';
+const VERSION = 'scan-7';
 // Only these places may receive results (the Safeway Run page and the test page).
 const BACK_OK = /^https:\/\/claude\.ai\/artifact\/[A-Za-z0-9_-]+$/;
 const TEST_BACK = 'https://claude.ai/artifact/GKnBoMAsvG3upNoPJqkgg5';
@@ -131,11 +131,13 @@ async function getReader() {
 
 // ---- scan state ----
 const seen = {};            // tag -> { t, st, n, first, last, crop, cropW, box }
-let stream = null, track = null, running = false, wake = null, frames = 0, detMs = 0, t0 = 0, fastUntil = 0, spin = 0, sharpOn = false;
+let stream = null, track = null, running = false, wake = null, frames = 0, detMs = 0, t0 = 0, fastUntil = 0, spin = 0, sharpOn = false, detErr = '';
 const diag = { ua: navigator.userAgent };
-// fc only holds the frame size, plus a full copy for the backup reader. The built-in reader reads the video itself:
-// copying every 4K frame first cost ~350 ms a frame on the Pixel 8 Pro (12-07: 56 frames in 24 s).
-const fc = document.createElement('canvas'); let fg = null, src = fc;
+// Each frame is copied into fc, shrunk to at most 2560 wide, and read there. 12-07 on the Pixel 8 Pro:
+// - a full 4K copy into a CPU canvas cost ~350 ms a frame (56 frames in 24 s);
+// - reading the <video> itself read NOTHING (242 frames, 0 tags).
+// Tags there were 750-910 px wide at 4K, so 2560 keeps them ~500 px (reads need ~260-320).
+const fc = document.createElement('canvas'); let fg = null; const src = fc; const MAXW = 2560;
 const ov = $('ov'), og = ov.getContext('2d'), v = $('cam');
 const statusOf = (t) => TAGS[t] === 's' ? 's' : TAGS[t] === 'l' ? 'l' : 'u';
 const COLOR = { s: '#ff3b30', l: '#30d158', u: '#a1a1a6' };
@@ -184,10 +186,12 @@ async function loop() {
   while (running) {
     await new Promise((r) => v.requestVideoFrameCallback ? v.requestVideoFrameCallback(() => r()) : requestAnimationFrame(() => r()));
     if (!running || !v.videoWidth) continue;
-    if (fc.width !== v.videoWidth) { fc.width = v.videoWidth; fc.height = v.videoHeight; }
+    const kk = Math.min(1, MAXW / v.videoWidth), fw = Math.round(v.videoWidth * kk), fh = Math.round(v.videoHeight * kk);
+    if (fc.width !== fw || fc.height !== fh) { fc.width = fw; fc.height = fh; fg = null; }
     const a = performance.now(); let hits = [];
-    if (readerName === 'built-in') { src = v; try { hits = await detector.detect(v); } catch (e) {} }
-    else { src = fc; fg = fg || fc.getContext('2d', { willReadFrequently: true }); fg.drawImage(v, 0, 0); try { hits = await detector.detect(fc); } catch (e) {} }
+    fg = fg || fc.getContext('2d', readerName === 'built-in' ? {} : { willReadFrequently: true });
+    fg.drawImage(v, 0, 0, fw, fh);
+    try { hits = await detector.detect(fc); } catch (e) { detErr = String(e && e.message || e); }
     const now = performance.now(); detMs += now - a; frames++;
     for (const h of hits) onHit(h.rawValue, h.boundingBox, now);
     draw(now);
@@ -248,7 +252,7 @@ $('cancel').onclick = () => { stop(); $('start').hidden = false; };
 function payload() {
   const a = sure().sort((x, y) => x.first - y.first);
   return { v: VERSION, mode, store: store.id, at: new Date().toISOString(), secs: Math.round((performance.now() - t0) / 1000), reader: readerName,
-    frames, msPerFrame: frames ? Math.round(detMs / frames) : null, w: fc.width, h: fc.height,
+    frames, msPerFrame: frames ? Math.round(detMs / frames) : null, w: fc.width, h: fc.height, vw: v.videoWidth || null, detErr,
     diag, tags: a.map((s) => ({ t: s.t, st: s.st, n: s.n, at: Math.round(s.first / 100) / 10, bw: s.bw, sharp: s.sharp })),
     crops: Object.fromEntries(a.filter((s) => s.crop).slice(0, 40).map((s) => [s.t, s.crop.split(',')[1]])) };
 }
@@ -273,7 +277,7 @@ function compact(p) {
 // The scan goes to the claude.ai page by YOUR paste: claude.ai strips data from links (12-07 phone tests: #scan=...
 // and #ss3-... both arrived empty) and pages there cannot read the clipboard, but a paste always works.
 // Code = SS4:<numbers>&c=<tag>.<picture>...&end=1 (numbers first, each picture stands alone, capped at CAP).
-const CAP = 16 * 1024;
+const CAP = 48 * 1024;
 function code(p) {
   const { crops, ...meta } = p, order = [...(p.tags || [])].sort((a, b) => (a.st === 's' ? 0 : 1) - (b.st === 's' ? 0 : 1));
   let s = 'SS4:' + b64u.enc(JSON.stringify(meta)), left = 0;
