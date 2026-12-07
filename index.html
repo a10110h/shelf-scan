@@ -29,7 +29,7 @@ button:focus-visible{outline:3px solid #ffd60a;outline-offset:2px}
 #chips{display:flex;gap:6px;overflow:hidden;flex:1 1 100%;min-height:30px}
 .chip{font:600 14px ui-monospace,monospace;padding:4px 8px;border-radius:8px;background:var(--panel);border-left:5px solid var(--gray);white-space:nowrap}
 .chip.s{border-color:var(--red)}.chip.l{border-color:var(--green)}
-#warn{position:fixed;left:50%;top:40%;transform:translate(-50%,-50%);font:800 28px system-ui;background:#ffd60a;color:#000;padding:10px 22px;border-radius:14px;display:none;text-align:center}
+#warn{position:fixed;left:50%;top:64px;transform:translateX(-50%);font:800 20px system-ui;background:#ffd60a;color:#000;padding:6px 16px;border-radius:12px;display:none;text-align:center;pointer-events:none}
 #zoomWrap{display:none;align-items:center;gap:6px;color:#fff;font-size:14px}
 #zoom{width:120px}
 .screen{position:fixed;inset:0;background:#111;display:flex;flex-direction:column;gap:14px;padding:24px;max-width:640px;margin:0 auto;overflow-y:auto}
@@ -50,8 +50,9 @@ button:focus-visible{outline:3px solid #ffd60a;outline-offset:2px}
 <div id="start" class="screen">
   <h1>Shelf Scan</h1>
   <p id="who">Test mode: point it at the test shelf on the laptop.</p>
-  <p><b>Turn the phone sideways.</b> Hold it about a foot from the tags and walk slowly along one shelf row. Every tag it reads gets a dot: <b style="color:var(--red)">red</b> = sold out on eBay, grab it · <b style="color:var(--green)">green</b> = live, logged · <b style="color:var(--gray)">gray</b> = new tag, saved to link.</p>
+  <p><b>Phone sideways, about a foot from the tags. Sweep UP and DOWN, then take a small step sideways and sweep again.</b> Moving sideways while it reads blurs the bars; up and down doesn't. Every tag it reads gets a dot: <b style="color:var(--red)">red</b> = sold out on eBay, grab it · <b style="color:var(--green)">green</b> = live, logged · <b style="color:var(--gray)">gray</b> = new tag, saved to link.</p>
   <button class="big go" id="go">Start scanning</button>
+  <button class="ghost" id="doneStart" hidden>Done · send what I have</button>
   <p class="hint" id="err"></p>
   <button class="ghost" id="resend" hidden>Send the last scan again</button>
 </div>
@@ -60,6 +61,7 @@ button:focus-visible{outline:3px solid #ffd60a;outline-offset:2px}
   <div class="count"><span class="r"><b id="nS">0</b> grab</span><span class="g"><b id="nL">0</b> live</span><span class="u"><b id="nU">0</b> new</span><small id="sub"></small></div>
   <div class="sp"></div>
   <div id="zoomWrap">Zoom <input id="zoom" type="range" min="1" max="1" step="0.1" value="1" aria-label="Zoom"></div>
+  <button class="ghost" id="sharp" hidden aria-pressed="false">Sharp</button>
   <button class="ghost" id="torch" hidden aria-pressed="false">Light</button>
 </div>
 <div id="bot" class="bar" hidden>
@@ -68,7 +70,7 @@ button:focus-visible{outline:3px solid #ffd60a;outline-offset:2px}
   <div class="sp"></div>
   <button class="go" id="done">Done · send</button>
 </div>
-<div id="warn" role="status">Slow down</div>
+<div id="warn" role="status"></div>
 
 <div id="sum" class="screen" hidden>
   <h1 id="sumH"></h1>
@@ -82,7 +84,7 @@ button:focus-visible{outline:3px solid #ffd60a;outline-offset:2px}
 <script>
 {
 const $ = (id) => document.getElementById(id);
-const VERSION = 'scan-1';
+const VERSION = 'scan-2';
 // Only these places may receive results (the Safeway Run page and the test page).
 const BACK_OK = /^https:\/\/claude\.ai\/artifact\/[A-Za-z0-9_-]+$/;
 const TEST_BACK = 'https://claude.ai/artifact/GKnBoMAsvG3upNoPJqkgg5';
@@ -127,7 +129,8 @@ async function getReader() {
 
 // ---- scan state ----
 const seen = {};            // tag -> { t, st, n, first, last, crop, cropW, box }
-let stream = null, track = null, running = false, wake = null, frames = 0, detMs = 0, t0 = 0, fastUntil = 0;
+let stream = null, track = null, running = false, wake = null, frames = 0, detMs = 0, t0 = 0, fastUntil = 0, spin = 0, sharpOn = false;
+const diag = { ua: navigator.userAgent };
 const fc = document.createElement('canvas'), fg = fc.getContext('2d', { willReadFrequently: true });
 const ov = $('ov'), og = ov.getContext('2d'), v = $('cam');
 const statusOf = (t) => TAGS[t] === 's' ? 's' : TAGS[t] === 'l' ? 'l' : 'u';
@@ -140,30 +143,32 @@ function beep() { try { actx = actx || new AudioContext(); const o = actx.create
 function cropTag(bb) {
   const w = bb.width, x0 = Math.max(0, bb.x - 0.2 * w), y0 = Math.max(0, bb.y - 0.12 * w), x1 = Math.min(fc.width, bb.x + 1.18 * w), y1 = Math.min(fc.height, bb.y + bb.height + 0.8 * w);
   const k = Math.min(1, 320 / (x1 - x0)), c = document.createElement('canvas'); c.width = Math.round((x1 - x0) * k); c.height = Math.round((y1 - y0) * k);
-  c.getContext('2d').drawImage(fc, x0, y0, x1 - x0, y1 - y0, 0, 0, c.width, c.height); return c.toDataURL('image/jpeg', 0.55);
+  const g = c.getContext('2d'); g.filter = 'grayscale(1) contrast(1.15)'; g.drawImage(fc, x0, y0, x1 - x0, y1 - y0, 0, 0, c.width, c.height); return c.toDataURL('image/jpeg', 0.5);
 }
 
 function onHit(t, bb, now) {
-  if (!/^\d{6,12}$/.test(t)) return;
+  if (!/^\d{8}$/.test(t)) return;
   let s = seen[t];
-  if (!s) {
-    s = seen[t] = { t, st: statusOf(t), n: 0, first: now - t0, last: 0, crop: null, cropW: 0 };
+  if (!s) s = seen[t] = { t, st: statusOf(t), n: 0, first: now - t0, last: 0, crop: null, cropW: 0, sharp: sharpOn, bw: 0 };
+  s.bw = Math.max(s.bw, Math.round(bb.width));
+  s.n++; s.last = now; s.box = bb;
+  if (s.n === 2) {
     if (s.st === 's') { navigator.vibrate && navigator.vibrate([90, 60, 90]); beep(); } else navigator.vibrate && navigator.vibrate(25);
     addChip(s); counts();
   }
-  s.n++; s.last = now; s.box = bb;
   // Keep the sharpest-looking (largest) crop of a tag we must link, or any red one (proof of what was seen).
   if ((s.st !== 'l') && bb.width > s.cropW * 1.15) { s.crop = cropTag(bb); s.cropW = bb.width; }
 }
 function addChip(s) { const c = document.createElement('span'); c.className = 'chip ' + s.st; c.textContent = s.t; $('chips').prepend(c); while ($('chips').children.length > 8) $('chips').lastChild.remove(); }
-function counts() { const a = Object.values(seen); $('nS').textContent = a.filter((s) => s.st === 's').length; $('nL').textContent = a.filter((s) => s.st === 'l').length; $('nU').textContent = a.filter((s) => s.st === 'u').length; }
+const sure = () => Object.values(seen).filter((s) => s.n >= 2);
+function counts() { const a = sure(); $('nS').textContent = a.filter((s) => s.st === 's').length; $('nL').textContent = a.filter((s) => s.st === 'l').length; $('nU').textContent = a.filter((s) => s.st === 'u').length; }
 
 function draw(now) {
   const W = ov.width = ov.clientWidth * devicePixelRatio, H = ov.height = ov.clientHeight * devicePixelRatio;
   const k = Math.max(W / fc.width, H / fc.height), ox = (W - fc.width * k) / 2, oy = (H - fc.height * k) / 2;
   og.clearRect(0, 0, W, H);
   for (const s of Object.values(seen)) {
-    if (!s.box || now - s.last > 600) continue;
+    if (!s.box || s.n < 2 || now - s.last > 600) continue;
     const b = s.box, x = ox + b.x * k, y = oy + b.y * k, w = b.width * k, h = Math.max(b.height * k, 10 * devicePixelRatio);
     og.lineWidth = 4 * devicePixelRatio; og.strokeStyle = COLOR[s.st]; og.strokeRect(x, y, w, h);
     og.fillStyle = COLOR[s.st]; og.beginPath(); og.arc(x + w / 2, y - 22 * devicePixelRatio, 16 * devicePixelRatio, 0, 7); og.fill();
@@ -183,27 +188,29 @@ async function loop() {
     for (const h of hits) onHit(h.rawValue, h.boundingBox, now);
     draw(now);
     $('sub').textContent = `${Math.round((now - t0) / 1000)}s · ${Math.round(detMs / frames)}ms`;
-    $('warn').style.display = now < fastUntil ? 'block' : (innerHeight > innerWidth ? 'block' : 'none');
-    if (innerHeight > innerWidth && now >= fastUntil) $('warn').textContent = 'Turn the phone sideways';
+    const msg = now < fastUntil ? 'Slow down' : innerHeight > innerWidth ? 'Turn the phone sideways' : '';
+    $('warn').textContent = msg; $('warn').style.display = msg ? 'block' : 'none';
   }
 }
 // Moving too fast blurs the bars: the phone's gyro says when.
 addEventListener('devicemotion', (e) => {
   const r = e.rotationRate; if (!r || !running) return;
-  const sp = Math.hypot(r.alpha || 0, r.beta || 0, r.gamma || 0);
-  if (sp > 55) { fastUntil = performance.now() + 700; $('warn').textContent = 'Slow down'; }
+  spin = spin * 0.8 + Math.hypot(r.alpha || 0, r.beta || 0, r.gamma || 0) * 0.2;
+  if (spin > 80 && innerWidth > innerHeight) fastUntil = performance.now() + 600;
 });
 
 async function start() {
   $('err').textContent = '';
   try {
     if (!detector) await getReader();
-    stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } } });
+    stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 }, frameRate: { ideal: 30 } } });
   } catch (e) { $('err').textContent = 'Camera did not start: ' + (e && (e.message || e.name) || e) + '. Allow the camera for this page and try again.'; return; }
   track = stream.getVideoTracks()[0]; v.srcObject = stream; v.hidden = false; ov.hidden = false; await v.play();
   const cap = track.getCapabilities ? track.getCapabilities() : {};
   try { if ((cap.focusMode || []).includes('continuous')) await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch (e) {}
   if (cap.torch) $('torch').hidden = false;
+  if ((cap.exposureMode || []).includes('manual') && cap.exposureTime) $('sharp').hidden = false;
+  diag.cap = { w: track.getSettings().width, h: track.getSettings().height, zoom: cap.zoom || null, exposureMode: cap.exposureMode || null, exposureTime: cap.exposureTime || null, iso: cap.iso || null, focusMode: cap.focusMode || null, torch: !!cap.torch };
   if (cap.zoom && cap.zoom.max > 1) { const z = $('zoom'); z.min = cap.zoom.min || 1; z.max = Math.min(cap.zoom.max, 4); z.step = cap.zoom.step || 0.1; z.value = track.getSettings().zoom || 1; $('zoomWrap').style.display = 'flex'; }
   try { wake = await navigator.wakeLock.request('screen'); } catch (e) {}
   if (window.DeviceMotionEvent && typeof DeviceMotionEvent.requestPermission === 'function') { try { await DeviceMotionEvent.requestPermission(); } catch (e) {} }
@@ -215,6 +222,18 @@ function stop() {
   running = false; if (stream) stream.getTracks().forEach((t) => t.stop()); stream = null; v.hidden = true; ov.hidden = true;
   $('top').hidden = true; $('bot').hidden = true; $('warn').style.display = 'none'; if (wake) { wake.release().catch(() => {}); wake = null; }
 }
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && running) { stop(); $('go').textContent = 'Keep scanning'; $('who').textContent = `Paused. ${sure().length} tags so far are kept.`; $('start').hidden = false; if (sure().length) $('doneStart').hidden = false; }
+});
+// Shutter about 1/500 s (Chrome counts exposureTime in 100-microsecond units), ISO raised to make up the light.
+$('sharp').onclick = async () => {
+  const on = $('sharp').getAttribute('aria-pressed') !== 'true', cap = track.getCapabilities();
+  try {
+    if (on) { const c = { exposureMode: 'manual', exposureTime: Math.max(cap.exposureTime.min, Math.min(cap.exposureTime.max, 20)) }; if (cap.iso) c.iso = Math.min(cap.iso.max, Math.max(cap.iso.min, 1600)); await track.applyConstraints({ advanced: [c] }); }
+    else await track.applyConstraints({ advanced: [{ exposureMode: 'continuous' }] });
+    $('sharp').setAttribute('aria-pressed', on); $('sharp').style.background = on ? '#ffd60a' : ''; sharpOn = on; diag.sharpUsed = diag.sharpUsed || on;
+  } catch (e) { diag.sharpError = String(e && e.message || e); $('sharp').hidden = true; }
+};
 $('torch').onclick = async () => { const on = $('torch').getAttribute('aria-pressed') !== 'true'; try { await track.applyConstraints({ advanced: [{ torch: on }] }); $('torch').setAttribute('aria-pressed', on); $('torch').style.background = on ? '#ffd60a' : ''; } catch (e) {} };
 $('zoom').oninput = () => { track.applyConstraints({ advanced: [{ zoom: +$('zoom').value }] }).catch(() => {}); };
 $('go').onclick = start;
@@ -223,13 +242,13 @@ $('cancel').onclick = () => { stop(); $('start').hidden = false; };
 
 // ---- results: shown on the phone, then sent back to the claude.ai page inside the link ----
 function payload() {
-  const a = Object.values(seen).sort((x, y) => x.first - y.first);
+  const a = sure().sort((x, y) => x.first - y.first);
   return { v: VERSION, mode, store: store.id, at: new Date().toISOString(), secs: Math.round((performance.now() - t0) / 1000), reader: readerName,
     frames, msPerFrame: frames ? Math.round(detMs / frames) : null, w: fc.width, h: fc.height,
-    tags: a.map((s) => ({ t: s.t, st: s.st, n: s.n, at: Math.round(s.first / 100) / 10 })),
+    diag, tags: a.map((s) => ({ t: s.t, st: s.st, n: s.n, at: Math.round(s.first / 100) / 10, bw: s.bw, sharp: s.sharp })),
     crops: Object.fromEntries(a.filter((s) => s.crop).slice(0, 40).map((s) => [s.t, s.crop.split(',')[1]])) };
 }
-$('done').onclick = () => {
+$('done').onclick = () => { $('start').hidden = true;
   stop(); const p = payload(); localStorage.setItem('lastScan', JSON.stringify(p));
   const s = p.tags.filter((x) => x.st === 's').length;
   $('sumH').textContent = `${p.tags.length} tags read`;
@@ -240,11 +259,21 @@ $('done').onclick = () => {
     const d = document.createElement('div'); d.textContent = `${t.t} · ${t.st === 's' ? 'SOLD OUT: grab' : t.st === 'l' ? 'live' : 'new tag'} · ${t.n} reads`; r.append(im, d); list.append(r); }
   $('sum').hidden = false;
 };
+// Link = #scan=<numbers>&c=<tag>.<picture>&c=... The numbers come first and each picture stands alone, so a link
+// cut short still delivers every tag; pictures past CAP are left out (a later scan picks them up).
+const CAP = 300 * 1024;
 function send(p) {
-  const url = BACK + '#scan=' + b64u.enc(JSON.stringify(p));
+  const { crops, ...meta } = p, order = [...(p.tags || [])].sort((a, b) => (a.st === 's' ? 0 : 1) - (b.st === 's' ? 0 : 1));
+  let url = BACK + '#scan=' + b64u.enc(JSON.stringify(meta)), left = 0;
+  for (const t of order) { const c = crops && crops[t.t]; if (!c) continue; const part = '&c=' + t.t + '.' + c.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    if (url.length + part.length > CAP) { left++; continue; } url += part; }
+  if (left) url += '&left=' + left;
+  url += '&end=1';
+  try { localStorage.setItem('lastLink', url); } catch (e) {}
   $('sendNote').textContent = `Opening Safeway Run (${Math.round(url.length / 1024)} KB of results)…`;
   location.href = url;
 }
+$('doneStart').onclick = () => $('done').onclick();
 $('send').onclick = () => send(JSON.parse(localStorage.getItem('lastScan')));
 $('resend').onclick = () => send(JSON.parse(localStorage.getItem('lastScan')));
 
