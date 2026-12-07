@@ -1,5 +1,5 @@
 // Offline copy of the scanner so it opens in a store with no signal. Bump CACHE when files change.
-const CACHE = 'shelf-scan-5';
+const CACHE = 'shelf-scan-6';
 const FILES = ['./', 'index.html', 'manifest.json', 'vendor/zxing-reader.js', 'vendor/zxing_reader.wasm'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES))); self.skipWaiting(); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k))))); self.clients.claim(); });
