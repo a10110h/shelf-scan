@@ -86,7 +86,7 @@ button:focus-visible{outline:3px solid #ffd60a;outline-offset:2px}
 <script>
 {
 const $ = (id) => document.getElementById(id);
-const VERSION = 'scan-9';
+const VERSION = 'scan-10';
 // Only these places may receive results (the Safeway Run page and the test page).
 const BACK_OK = /^https:\/\/claude\.ai\/artifact\/[A-Za-z0-9_-]+$/;
 const TEST_BACK = 'https://claude.ai/artifact/GKnBoMAsvG3upNoPJqkgg5';
@@ -145,11 +145,79 @@ const COLOR = { s: '#ff3b30', l: '#30d158', u: '#a1a1a6' };
 let actx = null;
 function beep() { try { actx = actx || new AudioContext(); const o = actx.createOscillator(), g = actx.createGain(); o.frequency.value = 1320; g.gain.value = 0.15; o.connect(g).connect(actx.destination); o.start(); o.stop(actx.currentTime + 0.12); } catch (e) {} }
 
-// Crop the whole tag around its barcode (real Safeway tag: name, price, item number and the printed UPC sit below the bars).
-function cropTag(bb) {
-  const w = bb.width, x0 = Math.max(0, bb.x - 0.2 * w), y0 = Math.max(0, bb.y - 0.12 * w), x1 = Math.min(fc.width, bb.x + 1.18 * w), y1 = Math.min(fc.height, bb.y + bb.height + 1.05 * w); // down to the printed UPC row
-  const k = Math.min(1, 260 / (x1 - x0)), c = document.createElement('canvas'); c.width = Math.round((x1 - x0) * k); c.height = Math.round((y1 - y0) * k);
-  const g = c.getContext('2d'); g.filter = 'grayscale(1) contrast(1.15)'; g.drawImage(src, x0, y0, x1 - x0, y1 - y0, 0, 0, c.width, c.height); return c.toDataURL('image/jpeg', 0.5);
+// ---- tag names: keep the sharpest picture of each tag, read its printed name with Tesseract (on the phone) ----
+// Every tag is redrawn at one scale: barcode 320 px wide, bar centre line at y=96, in a 442x416 picture.
+// Laptop test 12-07 on 4 real Safeway tags: the name strip just under the bars, enlarged 1.5x, read 4/4 names right.
+// Price and the printed UPC did not read reliably, so only the name is read.
+const NW = 442, NH = 416, NC = 96, BX0 = 64, BX1 = 384;
+let scratch = null;
+function grayAt(d, i) { return (d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8; }
+function measure(cv) {
+  const d = cv.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, NW, NH).data;
+  const rowE = (y) => { let e = 0, o = y * NW * 4, p = grayAt(d, o + BX0 * 4); for (let x = BX0 + 1; x < BX1; x++) { const q = grayAt(d, o + x * 4); e += Math.abs(q - p); p = q; } return e / (BX1 - BX0); };
+  let ec = 0; for (let y = NC - 3; y <= NC + 3; y++) ec += rowE(y); ec /= 7;
+  let y = NC; while (y < 300 && rowE(y) > 0.3 * ec) y++;
+  let et = 0; for (let yy = y + 4; yy < Math.min(NH - 1, y + 62); yy += 2) { const o = yy * NW * 4; for (let x = 20; x < NW - 20; x += 3) et += Math.abs(grayAt(d, o + x * 4) - grayAt(d, o + NW * 4 + x * 4)); }
+  return { barBottom: y, score: ec + et / (29 * 134) };
+}
+function considerTag(s, bb, now) {
+  if (now - (s.triedAt || 0) < 150) return; s.triedAt = now;
+  const w = bb.width; if (w < 60) return;
+  const cv = scratch || (scratch = Object.assign(document.createElement('canvas'), { width: NW, height: NH }));
+  const g = cv.getContext('2d', { willReadFrequently: true }); g.fillStyle = '#fff'; g.fillRect(0, 0, NW, NH);
+  const k = 320 / w, yc = bb.y + bb.height / 2;
+  g.drawImage(fc, bb.x - 0.2 * w, yc - 0.3 * w, 1.38 * w, 1.3 * w, 0, 0, NW, NH);
+  const m = measure(cv);
+  if (!s.best || m.score > s.best.score * 1.05) { scratch = s.best ? s.best.cv : null; s.best = { cv, ...m }; s.dirty = true; }
+}
+// Name strip: from the bar bottom down 66 px (2 lines), contrast stretched, enlarged.
+function nameStrip(best, scale) {
+  const y0 = best.barBottom + 1, h = 66, c = Object.assign(document.createElement('canvas'), { width: Math.round(NW * scale), height: Math.round(h * scale) });
+  const g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high'; g.drawImage(best.cv, 0, y0, NW, h, 0, 0, c.width, c.height);
+  const im = g.getImageData(0, 0, c.width, c.height), d = im.data, hist = new Uint32Array(256), n = d.length / 4;
+  for (let i = 0; i < d.length; i += 4) { const v = grayAt(d, i); d[i] = v; hist[v]++; }
+  let lo = 0, hi = 255, a = 0; while (a + hist[lo] < n * 0.02) a += hist[lo++]; a = 0; while (a + hist[hi] < n * 0.02) a += hist[hi--];
+  const r = 255 / Math.max(1, hi - lo); for (let i = 0; i < d.length; i += 4) { const v = Math.max(0, Math.min(255, (d[i] - lo) * r)); d[i] = d[i + 1] = d[i + 2] = v; }
+  g.putImageData(im, 0, 0); return c;
+}
+// Keep confident ALL-CAPS words; drop the 8-digit item number and stray marks.
+function cleanName(words) {
+  const kept = [];
+  for (const wd of words) { const t = wd.text.replace(/^[|\[\](){}"'“”‘’_~—–-]+|[|\[\](){}"'“”‘’_~—–,;:]+$/g, '');
+    if (wd.confidence < 50 || t.length < 2 || /[a-z]/.test(t) || /\d{6,}/.test(t) || !/^[A-Z0-9&\/\-.+%'#]+$/.test(t)) continue; kept.push({ t, c: wd.confidence }); }
+  return { name: kept.map((k) => k.t).join(' '), conf: kept.length ? Math.round(kept.reduce((a, k) => a + k.c, 0) / kept.length) : 0, words: kept.length };
+}
+let ocrW = null, ocrLoad = null, ocrBusy = false, ocrErr = '';
+function loadOcr() {
+  if (ocrLoad) return ocrLoad;
+  const base = new URL('vendor/ocr/', location.href).href;
+  ocrLoad = new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = base + 'tesseract.min.js'; sc.onload = ok; sc.onerror = () => no(new Error('name reader did not load')); document.head.appendChild(sc); })
+    .then(() => Tesseract.createWorker('eng', 1, { workerPath: base + 'worker.min.js', corePath: base, langPath: base, gzip: true }))
+    .then(async (w) => { await w.setParameters({ tessedit_pageseg_mode: '6' }); ocrW = w; return w; })
+    .catch((e) => { ocrErr = String(e && e.message || e); ocrLoad = null; throw e; });
+  return ocrLoad;
+}
+async function readName(s) {
+  const w = await loadOcr(); s.dirty = false; const best = s.best;
+  let r = null;
+  for (const sc of [1.5, 2]) { const strip = nameStrip(best, sc), out = await w.recognize(strip, {}, { blocks: true });
+    const words = []; for (const b of out.data.blocks || []) for (const p of b.paragraphs) for (const l of p.lines) for (const wd of l.words) words.push(wd);
+    const c = cleanName(words); if (!r || c.words > r.words || (c.words === r.words && c.conf > r.conf)) r = c; if (r.words >= 2 && r.conf >= 70) break; }
+  s.name = r.name; s.nameConf = r.conf;
+}
+// Read names in the background while scanning: a tag gets read once it is sure and has left the camera for 1.2 s.
+async function ocrTick() {
+  if (ocrBusy) return; ocrBusy = true;
+  try { const now = performance.now(), s = Object.values(seen).find((x) => x.n >= 2 && x.dirty && x.best && now - x.last > 1200); if (s) await readName(s); }
+  catch (e) { ocrErr = String(e && e.message || e); } finally { ocrBusy = false; }
+}
+setInterval(() => { if (running) ocrTick(); }, 400);
+async function readAllNames(progress) {
+  while (ocrBusy) await new Promise((r) => setTimeout(r, 100));
+  ocrBusy = true;
+  try { const todo = sure().filter((x) => x.best && x.dirty); let i = 0;
+    for (const s of todo) { progress(++i, todo.length); try { await readName(s); } catch (e) { ocrErr = String(e && e.message || e); break; } } }
+  finally { ocrBusy = false; }
 }
 
 function onHit(t, bb, now) {
@@ -158,12 +226,11 @@ function onHit(t, bb, now) {
   if (!s) s = seen[t] = { t, st: statusOf(t), n: 0, first: now - t0, last: 0, crop: null, cropW: 0, sharp: sharpOn, bw: 0 };
   s.bw = Math.max(s.bw, Math.round(bb.width));
   s.n++; s.last = now; s.box = bb;
+  considerTag(s, bb, now);
   if (s.n === 2) {
     if (s.st === 's') { navigator.vibrate && navigator.vibrate([90, 60, 90]); beep(); } else navigator.vibrate && navigator.vibrate(25);
     addChip(s); counts();
   }
-  // Keep the sharpest-looking (largest) crop of a tag we must link, or any red one (proof of what was seen).
-  if ((s.st !== 'l') && bb.width > s.cropW * 1.15) { s.crop = cropTag(bb); s.cropW = bb.width; }
 }
 function addChip(s) { const c = document.createElement('span'); c.className = 'chip ' + s.st; c.textContent = s.t; $('chips').prepend(c); while ($('chips').children.length > 8) $('chips').lastChild.remove(); }
 const sure = () => Object.values(seen).filter((s) => s.n >= 2);
@@ -225,7 +292,7 @@ async function start() {
   if (window.DeviceMotionEvent && typeof DeviceMotionEvent.requestPermission === 'function') { try { await DeviceMotionEvent.requestPermission(); } catch (e) {} }
   $('start').hidden = true; $('sum').hidden = true; $('top').hidden = false; $('bot').hidden = false;
   if (!t0) t0 = performance.now();
-  running = true; loop();
+  running = true; loop(); loadOcr().catch(() => {});
 }
 function stop() {
   running = false; if (stream) stream.getTracks().forEach((t) => t.stop()); stream = null; v.hidden = true; ov.hidden = true;
@@ -254,18 +321,24 @@ function payload() {
   const a = sure().sort((x, y) => x.first - y.first);
   return { v: VERSION, mode, store: store.id, at: new Date().toISOString(), secs: Math.round((performance.now() - t0) / 1000), reader: readerName,
     frames, msPerFrame: frames ? Math.round(detMs / frames) : null, w: fc.width, h: fc.height, vw: v.videoWidth || null, detErr,
-    diag, tags: a.map((s) => ({ t: s.t, st: s.st, n: s.n, at: Math.round(s.first / 100) / 10, bw: s.bw, sharp: s.sharp })),
-    crops: Object.fromEntries(a.filter((s) => s.crop).slice(0, 40).map((s) => [s.t, s.crop.split(',')[1]])) };
+    diag, ocrErr, tags: a.map((s) => ({ t: s.t, st: s.st, n: s.n, at: Math.round(s.first / 100) / 10, bw: s.bw, sharp: s.sharp, nm: s.name || '', nc: s.nameConf || 0 })),
+    // Pictures only where the name did not read (a name strip, ~3 KB); red tags first in code().
+    crops: Object.fromEntries(a.filter((s) => s.best && !(s.name && s.name.split(' ').length >= 2 && s.nameConf >= 60)).slice(0, 40)
+      .map((s) => [s.t, nameStrip(s.best, 1).toDataURL('image/jpeg', 0.6).split(',')[1]])) };
 }
-$('done').onclick = () => { $('start').hidden = true;
-  stop(); const p = payload(); localStorage.setItem('lastScan', JSON.stringify(p));
+$('done').onclick = async () => { $('start').hidden = true;
+  stop(); $('sumH').textContent = 'Reading tag names…'; $('sumP').textContent = ''; $('sumList').replaceChildren(); $('send').disabled = true; $('sum').hidden = false;
+  await readAllNames((i, n) => { $('sumH').textContent = `Reading tag names… ${i} of ${n}`; });
+  $('send').disabled = false;
+  const p = payload(); localStorage.setItem('lastScan', JSON.stringify(p));
   const s = p.tags.filter((x) => x.st === 's').length;
   $('sumH').textContent = `${p.tags.length} tags read`;
   $('sumP').textContent = s ? `${s} sold out on eBay: grab them. Send so they go back on eBay and the sightings are saved.` : 'Send so the sightings are saved and new tags get linked.';
   const list = $('sumList'); list.replaceChildren();
   const ORDER = { s: 0, u: 1, l: 2 };
-  for (const t of [...p.tags].sort((a, b) => ORDER[a.st] - ORDER[b.st])) { const r = document.createElement('div'); r.className = 'row ' + t.st; const im = document.createElement('img'); im.alt = ''; if (p.crops[t.t]) im.src = 'data:image/jpeg;base64,' + p.crops[t.t]; else im.hidden = true;
-    const d = document.createElement('div'); d.textContent = `${t.t} · ${t.st === 's' ? 'SOLD OUT: grab' : t.st === 'l' ? 'live' : 'new tag'} · ${t.n} reads`; r.append(im, d); list.append(r); }
+  for (const t of [...p.tags].sort((a, b) => ORDER[a.st] - ORDER[b.st])) { const r = document.createElement('div'); r.className = 'row ' + t.st; const im = document.createElement('img'); im.alt = ''; const sb = seen[t.t] && seen[t.t].best; if (sb) im.src = nameStrip(sb, 1).toDataURL('image/jpeg', 0.7); else im.hidden = true;
+    const d = document.createElement('div'); d.textContent = `${t.nm || '(name not read: picture sent)'} · ${t.t} · ${t.st === 's' ? 'SOLD OUT: grab' : t.st === 'l' ? 'live' : 'new tag'}`; r.append(im, d); list.append(r); }
+  if (ocrErr) $('sumP').textContent += ' Name reader: ' + ocrErr;
   $('sum').hidden = false;
 };
 // claude.ai passes only a plain #name (letters, digits, hyphens) into a page (artifacts guide; 12-07 phone test:
