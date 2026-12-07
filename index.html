@@ -86,7 +86,7 @@ button:focus-visible{outline:3px solid #ffd60a;outline-offset:2px}
 <script>
 {
 const $ = (id) => document.getElementById(id);
-const VERSION = 'scan-8';
+const VERSION = 'scan-9';
 // Only these places may receive results (the Safeway Run page and the test page).
 const BACK_OK = /^https:\/\/claude\.ai\/artifact\/[A-Za-z0-9_-]+$/;
 const TEST_BACK = 'https://claude.ai/artifact/GKnBoMAsvG3upNoPJqkgg5';
@@ -147,7 +147,7 @@ function beep() { try { actx = actx || new AudioContext(); const o = actx.create
 
 // Crop the whole tag around its barcode (real Safeway tag: name, price, item number and the printed UPC sit below the bars).
 function cropTag(bb) {
-  const w = bb.width, x0 = Math.max(0, bb.x - 0.2 * w), y0 = Math.max(0, bb.y - 0.12 * w), x1 = Math.min(fc.width, bb.x + 1.18 * w), y1 = Math.min(fc.height, bb.y + bb.height + 0.8 * w);
+  const w = bb.width, x0 = Math.max(0, bb.x - 0.2 * w), y0 = Math.max(0, bb.y - 0.12 * w), x1 = Math.min(fc.width, bb.x + 1.18 * w), y1 = Math.min(fc.height, bb.y + bb.height + 1.05 * w); // down to the printed UPC row
   const k = Math.min(1, 260 / (x1 - x0)), c = document.createElement('canvas'); c.width = Math.round((x1 - x0) * k); c.height = Math.round((y1 - y0) * k);
   const g = c.getContext('2d'); g.filter = 'grayscale(1) contrast(1.15)'; g.drawImage(src, x0, y0, x1 - x0, y1 - y0, 0, 0, c.width, c.height); return c.toDataURL('image/jpeg', 0.5);
 }
