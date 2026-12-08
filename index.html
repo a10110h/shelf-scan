@@ -86,7 +86,7 @@ button:focus-visible{outline:3px solid #ffd60a;outline-offset:2px}
 <script>
 {
 const $ = (id) => document.getElementById(id);
-const VERSION = 'scan-10';
+const VERSION = 'scan-11';
 // Only these places may receive results (the Safeway Run page and the test page).
 const BACK_OK = /^https:\/\/claude\.ai\/artifact\/[A-Za-z0-9_-]+$/;
 const TEST_BACK = 'https://claude.ai/artifact/GKnBoMAsvG3upNoPJqkgg5';
@@ -287,7 +287,10 @@ async function start() {
   if (cap.torch) $('torch').hidden = false;
   if ((cap.exposureMode || []).includes('manual') && cap.exposureTime) $('sharp').hidden = false;
   diag.cap = { w: track.getSettings().width, h: track.getSettings().height, zoom: cap.zoom || null, exposureMode: cap.exposureMode || null, exposureTime: cap.exposureTime || null, iso: cap.iso || null, focusMode: cap.focusMode || null, torch: !!cap.torch };
-  if (cap.zoom && cap.zoom.max > 1) { const z = $('zoom'); z.min = cap.zoom.min || 1; z.max = Math.min(cap.zoom.max, 4); z.step = cap.zoom.step || 0.1; z.value = track.getSettings().zoom || 1; $('zoomWrap').style.display = 'flex'; }
+  // Start at 2x (Aaron 12-07: at 1x he had to hold the phone very close to the tags).
+  if (cap.zoom && cap.zoom.max > 1) { const z = $('zoom'); z.min = cap.zoom.min || 1; z.max = Math.min(cap.zoom.max, 4); z.step = cap.zoom.step || 0.1;
+    const want = Math.min(2, cap.zoom.max); try { await track.applyConstraints({ advanced: [{ zoom: want }] }); } catch (e) {}
+    z.value = track.getSettings().zoom || 1; diag.zoomStart = +z.value; $('zoomWrap').style.display = 'flex'; }
   try { wake = await navigator.wakeLock.request('screen'); } catch (e) {}
   if (window.DeviceMotionEvent && typeof DeviceMotionEvent.requestPermission === 'function') { try { await DeviceMotionEvent.requestPermission(); } catch (e) {} }
   $('start').hidden = true; $('sum').hidden = true; $('top').hidden = false; $('bot').hidden = false;
