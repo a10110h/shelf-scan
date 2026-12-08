@@ -12,7 +12,10 @@
     MOIST: ['MOISTURIZING', 'MOISTURIZER'], SNSTV: ['SENSITIVE'], SENS: ['SENSITIVE'], NS: ['NIGHT', 'NIGHTSHIFT'], NGT: ['NIGHT'], DAY: ['DAY', 'DAYTIME'] };
   // Words that make a different product of the same line: on our product but nowhere on the tag = probably not ours.
   const VARIANT = new Set(['DAY', 'NIGHT', 'NIGHTTIME', 'DAYTIME', 'PM', 'KIDS', 'CHILDRENS', 'CHILDREN', 'INFANTS', 'JUNIOR', 'SEVERE', 'SINUS', 'EXTRA', 'SENSITIVE', 'UNSCENTED', 'MEN', 'MENS', 'WOMEN', 'WOMENS', 'SPORT', 'CLINICAL', 'DM', 'D', 'NIGHTSHIFT', 'CHERRY', 'BERRY', 'GRAPE', 'ORANGE', 'MINT', 'LAVENDER', 'VANILLA', 'COCONUT', 'SPF']);
-  const norm = (s) => String(s || '').toUpperCase().replace(/'S\b/g, 'S').replace(/[’']/g, '').replace(/(\d),(\d{3})/g, '$1$2');
+  // Product forms: a tag and a product with different forms (gels vs liquid, spray vs stick) are different products.
+  const FORM = { LIQUIGELS: 'gel', SOFTGELS: 'gel', SOFTGEL: 'gel', LIQUID: 'liq', SYRUP: 'liq', CAPLETS: 'tab', TABLETS: 'tab', TABS: 'tab', TAB: 'tab', CAPSULES: 'cap', CAPS: 'capx', GUMMIES: 'gum', GMY: 'gum', GUMMY: 'gum', CHEWABLE: 'chew', CHWBL: 'chew', SPRAY: 'spray', STICK: 'stick', CREAM: 'cream', LOTION: 'lotion', GEL: 'gelx', POWDER: 'powder', DROPS: 'drops', BAR: 'bar', WIPES: 'wipes' };
+  const forms = (ws) => new Set(ws.map((w) => FORM[w]).filter(Boolean).flatMap((f) => f === 'capx' ? ['cap', 'tab'] : f === 'gelx' ? ['gelx', 'gel'] : [f]));
+  const norm = (s) => String(s || '').toUpperCase().replace(/\bLIQ(?:UID|UI)?[\s-]*GELS?\b/g, 'LIQUIGELS').replace(/'S\b/g, 'S').replace(/[’']/g, '').replace(/(\d),(\d{3})/g, '$1$2');
   const words = (s) => norm(s).split(/[^A-Z0-9]+/).filter(Boolean);
   // Numbers that tell sizes apart: 20CT, 5MG, 8 FZ, 90 CT, 2000MG -> "20", "5", "8", "90", "2000".
   const nums = (s) => new Set((norm(s).match(/\d+(?:\.\d+)?/g) || []).filter((n) => n.length <= 5));
@@ -28,7 +31,7 @@
   function prep(products) {
     const out = products.map((p) => {
       const ws = words(p.n).filter((w) => !STOP.has(w) && /[A-Z]/.test(w));
-      const all = words(p.n); return { p, ws: [...new Set(ws.concat(all.filter((w) => VARIANT.has(w))))], vw: [...new Set(all.filter((w) => VARIANT.has(w)))], first: ws[0] || '', nums: nums(p.n) };
+      const all = words(p.n); return { fm: forms(all), p, ws: [...new Set(ws.concat(all.filter((w) => VARIANT.has(w))))], vw: [...new Set(all.filter((w) => VARIANT.has(w)))], first: ws[0] || '', nums: nums(p.n) };
     });
     // Rare words count more: a brand word shared by 3 products tells less than a flavor word in one.
     const df = {}; for (const x of out) for (const w of x.ws) df[w] = (df[w] || 0) + 1;
@@ -39,7 +42,7 @@
   function match(tagName, prepared) {
     // Each tag word with the meanings it may stand for (CAPS = capsules or caplets); the best one counts.
     const tw = words(tagName).filter((w) => /[A-Z]/.test(w) && w.length >= 2 && (!STOP.has(w) || ABBR[w])).map((w) => [w, ...(ABBR[w] || [])].filter((x) => !STOP.has(x)));
-    const tn = nums(tagName);
+    const tn = nums(tagName), tf = forms(words(tagName));
     if (tw.length < 1) return null;
     const scored = [];
     for (const x of prepared) {
@@ -56,7 +59,8 @@
       // A real word (4+ letters: a scent, flavor or line) costs more than a short abbreviation the reader may have mangled.
       for (const t of tw) if (!t.some((alt) => used.has(alt)) && !x.ws.some((w) => t.some((alt) => stands(alt, w)))) s -= t[0].length >= 4 ? 0.6 : 0.3;
       if (firstHit) s += 0.4;
-      for (const w of x.vw) if (!used.has(w)) s -= 0.7;
+      for (const w of x.vw) if (!used.has(w)) s -= 1.0;
+      if (tf.size && x.fm.size && ![...tf].some((f) => x.fm.has(f))) s -= 1.0;
       scored.push({ x, s, hits });
     }
     if (!scored.length) return null;
