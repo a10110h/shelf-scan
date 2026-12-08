@@ -7,9 +7,10 @@
 <link rel="manifest" href="manifest.json">
 <title>Shelf Scan</title>
 <style>
-/* Live shelf-tag scanner. Phone held sideways, camera fills the screen, a dot lands on every tag it reads.
-   No business data lives here: the list of sold-out tags arrives inside the link (#d=...) and the results
-   go back inside a link to the Safeway Run page (#scan=...). Fragments never reach any server. */
+/* Live shelf-tag scanner. Phone held sideways, camera fills the screen, every tag it reads gets a colour:
+   red = ours and sold out on eBay (show the boxes: it takes the photo by itself), green = ours and live, gray = not ours.
+   Our product list comes from data/status.json (the laptop updates it). Scans go to the laptop through a relay and stay
+   on the phone until the laptop says it got them (DECISIONS #351). No personal data anywhere. */
 :root{--red:#ff3b30;--green:#30d158;--gray:#a1a1a6;--ink:#fff;--panel:rgba(0,0,0,.62)}
 *{box-sizing:border-box;margin:0}
 html,body{height:100%;background:#000;color:var(--ink);font:16px/1.35 system-ui,-apple-system,Roboto,sans-serif;overflow:hidden;touch-action:manipulation}
@@ -29,6 +30,11 @@ button:focus-visible{outline:3px solid #ffd60a;outline-offset:2px}
 #chips{display:flex;gap:6px;overflow:hidden;flex:1 1 100%;min-height:30px}
 .chip{font:600 14px ui-monospace,monospace;padding:4px 8px;border-radius:8px;background:var(--panel);border-left:5px solid var(--gray);white-space:nowrap}
 .chip.s{border-color:var(--red)}.chip.l{border-color:var(--green)}
+#boxes{position:fixed;left:50%;top:40%;transform:translate(-50%,-50%);font:800 26px system-ui;background:var(--red);color:#fff;padding:14px 22px;border-radius:16px;display:none;text-align:center;pointer-events:none;max-width:90vw}
+#boxes small{display:block;font:600 16px system-ui}
+.out{background:#222;border-radius:10px;padding:10px 12px;font-size:15px}
+.out.bad{background:#5a1d1a}.out.ok{background:#1d3d23}
+.pick{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.pick select{font:600 17px system-ui;min-height:44px;border-radius:10px;padding:0 8px}
 #warn{position:fixed;left:50%;top:64px;transform:translateX(-50%);font:800 20px system-ui;background:#ffd60a;color:#000;padding:6px 16px;border-radius:12px;display:none;text-align:center;pointer-events:none}
 #zoomWrap{display:none;align-items:center;gap:6px;color:#fff;font-size:14px}
 #zoom{width:120px}
@@ -49,13 +55,13 @@ button:focus-visible{outline:3px solid #ffd60a;outline-offset:2px}
 
 <div id="start" class="screen">
   <h1>Shelf Scan</h1>
-  <p id="who">Test mode: point it at the test shelf on the laptop.</p>
-  <p><b>Phone sideways, about a foot from the tags. Sweep UP and DOWN, then take a small step sideways and sweep again.</b> Moving sideways while it reads blurs the bars; up and down doesn't. Every tag it reads gets a dot: <b style="color:var(--red)">red</b> = sold out on eBay, grab it · <b style="color:var(--green)">green</b> = live, logged · <b style="color:var(--gray)">gray</b> = new tag, saved to link.</p>
+  <div class="pick"><span>Store:</span><select id="storeSel" aria-label="Store"></select></div>
+  <p id="who">Loading our product list…</p>
+  <p><b>Phone sideways, about a foot from the tags. Sweep UP and DOWN, then take a small step sideways.</b> Every tag gets a colour: <b style="color:var(--red)">red</b> = ours, sold out on eBay: tilt up to the boxes and hold still, it takes the picture itself · <b style="color:var(--green)">green</b> = ours, live · <b style="color:var(--gray)">gray</b> = not ours (or not learned yet). A <b>?</b> means matched by the printed name only.</p>
   <button class="big go" id="go">Start scanning</button>
   <button class="ghost" id="doneStart" hidden>Done · send what I have</button>
   <p class="hint" id="err"></p>
-  <button class="ghost" id="resend" hidden>Send the last scan again</button>
-  <button class="ghost" id="resendLite" hidden>Send the last scan without pictures</button>
+  <div id="outbox" class="list"></div>
 </div>
 
 <div id="top" class="bar" hidden>
@@ -72,44 +78,59 @@ button:focus-visible{outline:3px solid #ffd60a;outline-offset:2px}
   <button class="go" id="done">Done · send</button>
 </div>
 <div id="warn" role="status"></div>
+<div id="boxes" role="status"></div>
 
 <div id="sum" class="screen" hidden>
   <h1 id="sumH"></h1>
   <p id="sumP"></p>
+  <div id="sendState" class="out">Not sent yet.</div>
   <div class="list" id="sumList"></div>
-  <button class="big go" id="send">Copy &amp; open Safeway Run</button>
-  <p class="hint">Then on that page: tap the paste box, then Paste.</p>
-  <button class="ghost" id="again">Scan more</button>
-  <p class="hint" id="sendNote"></p>
+  <button class="big go" id="again">Scan more</button>
+  <button class="ghost" id="retry" hidden>Send again now</button>
 </div>
 
+<script src="match.js"></script>
 <script>
 {
 const $ = (id) => document.getElementById(id);
-const VERSION = 'scan-11';
-// Only these places may receive results (the Safeway Run page and the test page).
-const BACK_OK = /^https:\/\/claude\.ai\/artifact\/[A-Za-z0-9_-]+$/;
-const TEST_BACK = 'https://claude.ai/artifact/GKnBoMAsvG3upNoPJqkgg5';
-// Test shelf statuses (tag numbers only; names live on the claude.ai pages).
+const VERSION = 'scan-12';
+// Relay: ntfy.sh (no account, no key; Aaron 12-08 "I don't want any bottlenecks"). Files stay there 3 hours, so the
+// phone keeps every scan until the laptop lists it in status.json "got", and sends it again if it was not picked up.
+const RELAY = 'https://ntfy.sh/' + ((location.search.match(/[?&]relay=(bwbscan-[a-z0-9-]{6,60})(&|$)/) || [])[1] || 'bwb-shelfscan-fda175c6676183d1e1868763'); // ?relay= only for laptop tests
+const TEST = /[?&]test=1/.test(location.search);
+// Test shelf statuses (?test=1 only: the fake shelf on the laptop screen). Nothing is sent in test mode.
 const TEST_TAGS = { 58050724: 's', 58050914: 's', 51050167: 'l', 53150942: 'l' };
-
-// ---- what the link handed us ----
 const b64u = { enc: (s) => { const u = new TextEncoder().encode(s); let bin = ''; for (let i = 0; i < u.length; i += 8192) bin += String.fromCharCode.apply(null, u.subarray(i, i + 8192));
-    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); },
-  dec: (s) => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))) };
-function readHand() {
-  const m = location.hash.match(/^#d=([A-Za-z0-9_-]+)/);
-  if (m) { try { const d = JSON.parse(b64u.dec(m[1])); localStorage.setItem('hand', JSON.stringify(d)); history.replaceState(null, '', location.pathname); return d; } catch (e) {} }
-  try { const d = JSON.parse(localStorage.getItem('hand') || 'null'); if (d && Date.now() - (d.madeAt || 0) < 3 * 864e5) return d; } catch (e) {}
-  return null;
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); } };
+const LS = { get: (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} } };
+
+// ---- our products (data/status.json, pushed by the laptop's scan-in.js) ----
+let ST = LS.get('status', null), PREP = null, BYPID = {}, statusErr = '';
+function useStatus(st) {
+  ST = st; BYPID = {}; for (const p of st.products || []) BYPID[p.pid] = p; PREP = window.TagMatch ? TagMatch.prep(st.products || []) : null;
+  const sel = $('storeSel'); if (!sel.options.length && st.stores) { const ph = document.createElement('option'); ph.value = ''; ph.textContent = 'Pick the store…'; sel.append(ph); for (const x of st.stores) { const o = document.createElement('option'); o.value = x.id; o.textContent = x.city + ' · ' + x.addr; sel.append(o); } if (LS.get('store', null)) sel.value = LS.get('store', null); }
+  showWho(); renderOutbox();
 }
-const hand = readHand();
-const mode = hand ? 'real' : 'test';
-const TAGS = hand ? (hand.tags || {}) : TEST_TAGS;
-const BACK = hand && BACK_OK.test(hand.back || '') ? hand.back : TEST_BACK;
-const store = hand ? { id: hand.store || null, name: hand.storeName || '' } : { id: 'test', name: 'Test shelf' };
-$('who').textContent = hand ? `${store.name || 'Store ' + store.id}: ${Object.values(TAGS).filter((x) => x === 's').length} sold-out tags loaded.` : 'Test mode: point it at the test shelf on the laptop.';
-if (localStorage.getItem('lastScan')) { $('resend').hidden = false; $('resendLite').hidden = false; }
+function ageText(at) { const m = (Date.now() - Date.parse(at)) / 60000; return m < 90 ? Math.round(m) + ' min ago' : m < 2880 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' days ago'; }
+function showWho() {
+  if (TEST) { $('who').textContent = 'Test mode (?test=1): the test shelf on the laptop. Nothing is sent.'; return; }
+  if (!ST) { $('who').innerHTML = '<b style="color:var(--red)">Our product list did not load' + (statusErr ? ' (' + statusErr + ')' : '') + '.</b> Tags are still read and sent; colours need the list.'; return; }
+  const so = (ST.products || []).filter((p) => p.o).length, old = Date.now() - Date.parse(ST.builtAt) > 36 * 3600000;
+  $('who').innerHTML = `${(ST.products || []).length} of our products, <b style="color:var(--red)">${so} sold out</b>, ${Object.keys(ST.tags || {}).length} tags learned · list from ${ageText(ST.builtAt)}` + (old ? ' <b style="color:#ffd60a">(old: laptop may be off)</b>' : '') + (statusErr ? ' · offline copy' : '');
+}
+async function loadStatus() {
+  try { const r = await fetch('data/status.json?t=' + Date.now(), { cache: 'no-store' }); if (!r.ok) throw new Error('HTTP ' + r.status);
+    const st = await r.json(); statusErr = ''; LS.set('status', st); useStatus(st); ackFromStatus(st); }
+  catch (e) { statusErr = String(e && e.message || e).slice(0, 60); if (ST) useStatus(ST); else showWho(); }
+}
+// Store: the one we are standing in (GPS, within 1 mile), else the last one picked.
+function nearestStore() {
+  if (!navigator.geolocation) return;
+  navigator.geolocation.getCurrentPosition((pos) => { if (!ST || !ST.stores) return; const { latitude: la, longitude: lo } = pos.coords;
+    let best = null, bd = 1e9; for (const x of ST.stores) { const d = Math.hypot((x.lat - la) * 69, (x.lng - lo) * 53); if (d < bd) { bd = d; best = x; } }
+    if (best && bd < 1.0) { $('storeSel').value = best.id; LS.set('store', best.id); } }, () => {}, { timeout: 8000, maximumAge: 600000 });
+}
+const storeId = () => TEST ? 'test' : ($('storeSel').value || LS.get('store', null));
 
 // ---- reader: the phone's own (Android Chrome) or the bundled zxing-wasm backup ----
 let detector = null, readerName = '';
@@ -139,7 +160,17 @@ const diag = { ua: navigator.userAgent };
 // Tags there were 750-910 px wide at 4K, so 2560 keeps them ~500 px (reads need ~260-320).
 const fc = document.createElement('canvas'); let fg = null; const src = fc; const MAXW = 2560;
 const ov = $('ov'), og = ov.getContext('2d'), v = $('cam');
-const statusOf = (t) => TAGS[t] === 's' ? 's' : TAGS[t] === 'l' ? 'l' : 'u';
+// Which product a tag is: a learned tag (the laptop linked it by the printed UPC) or the printed name (a "?").
+function classify(s) {
+  if (TEST) { s.st = TEST_TAGS[s.t] || 'u'; return; }
+  let pid = null, how = null, sc = null;
+  const known = ST && ST.tags && ST.tags[s.t];
+  if (known === 'x') how = 'notours';                       // learned: not one of ours
+  else if (known && BYPID[known]) { pid = known; how = 'tag'; }
+  else if (s.name && PREP) { const m = TagMatch.match(s.name, PREP); if (m) { sc = m.score; if (m.best) { pid = m.best.pid; how = 'name'; } } }
+  s.pid = pid; s.how = how; s.sc = sc; const p = pid && BYPID[pid];
+  s.st = p ? (p.o ? 's' : 'l') : 'u'; s.pn = p ? p.n : '';
+}
 const COLOR = { s: '#ff3b30', l: '#30d158', u: '#a1a1a6' };
 
 let actx = null;
@@ -208,7 +239,9 @@ async function readName(s) {
 // Read names in the background while scanning: a tag gets read once it is sure and has left the camera for 1.2 s.
 async function ocrTick() {
   if (ocrBusy) return; ocrBusy = true;
-  try { const now = performance.now(), s = Object.values(seen).find((x) => x.n >= 2 && x.dirty && x.best && now - x.last > 1200); if (s) await readName(s); }
+  try { const now = performance.now(), c = Object.values(seen).filter((x) => x.n >= 2 && x.dirty && x.best);
+    const s = c.find((x) => !x.named) || c.find((x) => now - x.last > 1200 && (x.nameConf || 0) < 75);
+    if (s) { await readName(s); s.named = true; const was = s.st; classify(s); if (s.st !== was) onStatus(s, was); else if (s.n >= 2) addChip(s); } }
   catch (e) { ocrErr = String(e && e.message || e); } finally { ocrBusy = false; }
 }
 setInterval(() => { if (running) ocrTick(); }, 400);
@@ -223,16 +256,40 @@ async function readAllNames(progress) {
 function onHit(t, bb, now) {
   if (!/^\d{8}$/.test(t)) return;
   let s = seen[t];
-  if (!s) s = seen[t] = { t, st: statusOf(t), n: 0, first: now - t0, last: 0, crop: null, cropW: 0, sharp: sharpOn, bw: 0 };
+  if (!s) { s = seen[t] = { t, st: 'u', n: 0, first: now - t0, last: 0, sharp: sharpOn, bw: 0 }; classify(s); }
   s.bw = Math.max(s.bw, Math.round(bb.width));
   s.n++; s.last = now; s.box = bb;
   considerTag(s, bb, now);
   if (s.n === 2) {
-    if (s.st === 's') { navigator.vibrate && navigator.vibrate([90, 60, 90]); beep(); } else navigator.vibrate && navigator.vibrate(25);
-    addChip(s); counts();
+    if (s.st === 's') redTag(s); else navigator.vibrate && navigator.vibrate(25);
+    addChip(s); counts(); saveDraft();
   }
 }
-function addChip(s) { const c = document.createElement('span'); c.className = 'chip ' + s.st; c.textContent = s.t; $('chips').prepend(c); while ($('chips').children.length > 8) $('chips').lastChild.remove(); }
+// A tag turned red or green after its name was read (or the list arrived): tell him now.
+function onStatus(s, was) { if (s.n < 2) return; if (s.st === 's' && was !== 's') redTag(s); addChip(s); counts(); }
+function redTag(s) { navigator.vibrate && navigator.vibrate([90, 60, 90]); beep(); askBoxes(s); }
+const label = (s) => (s.pn ? s.pn.replace(/,.*$/, '').slice(0, 34) : s.name ? s.name.slice(0, 28) : s.t) + (s.how === 'name' ? ' ?' : '');
+function addChip(s) { for (const c of [...$('chips').children]) if (c.dataset.t === s.t) c.remove();
+  const c = document.createElement('span'); c.className = 'chip ' + s.st; c.dataset.t = s.t; c.textContent = (s.boxDone ? '📷 ' : '') + label(s); $('chips').prepend(c); while ($('chips').children.length > 6) $('chips').lastChild.remove(); }
+
+// ---- "show the boxes": a sold-out tag asks for the boxes above it and keeps the sharpest frame by itself ----
+// Rule #351: only boxes seen restock; a tag alone never does. The laptop's Snap check reads this photo.
+let boxQ = [], boxNow = null; const bc = document.createElement('canvas'), small = Object.assign(document.createElement('canvas'), { width: 240, height: 135 });
+function askBoxes(s) { if (s.boxDone || s.boxAsked) return; s.boxAsked = true; boxQ.push(s); }
+function sharpness() { const g = small.getContext('2d', { willReadFrequently: true }); g.drawImage(fc, 0, 0, 240, 135); const d = g.getImageData(0, 0, 240, 135).data; let e = 0;
+  for (let y = 1; y < 134; y += 2) for (let x = 1; x < 239; x += 2) { const i = (y * 240 + x) * 4; e += Math.abs(2 * d[i + 1] - d[i - 3] - d[i + 5]) + Math.abs(2 * d[i + 1] - d[i + 1 - 960] - d[i + 1 + 960]); } return e; }
+function boxTick(now) {
+  if (!boxNow && boxQ.length) { boxNow = { s: boxQ.shift(), start: now, best: -1 }; }
+  if (!boxNow) { $('boxes').style.display = 'none'; return; }
+  const b = boxNow, left = Math.max(0, Math.ceil((b.start + 3500 - now) / 1000));
+  $('boxes').innerHTML = 'SOLD OUT' + (b.s.how === 'name' ? '?' : '') + ': tilt up to the boxes · ' + left + '<small>' + label(b.s).replace(/[<&]/g, '') + '</small>'; $('boxes').style.display = 'block';
+  if (now - b.start > 900 && now - (b.lastTry || 0) > 120) { b.lastTry = now; const e = sharpness(); if (e > b.best) { b.best = e; bc.width = fc.width; bc.height = fc.height; bc.getContext('2d').drawImage(fc, 0, 0); b.has = true; } }
+  if (now > b.start + 3500) finishBox();
+}
+function finishBox() {
+  const b = boxNow; boxNow = null; if (!b || !b.has) return; b.s.boxDone = true; addChip(b.s); navigator.vibrate && navigator.vibrate(40);
+  const id = scanId(), t = b.s.t; bc.toBlob((blob) => { if (blob && !TEST) outAdd({ key: 'box-' + id + '-' + t, scanId: id, file: 'box-' + id + '-' + t + '.jpg', blob, type: 'image/jpeg' }); }, 'image/jpeg', 0.85);
+}
 const sure = () => Object.values(seen).filter((s) => s.n >= 2);
 function counts() { const a = sure(); $('nS').textContent = a.filter((s) => s.st === 's').length; $('nL').textContent = a.filter((s) => s.st === 'l').length; $('nU').textContent = a.filter((s) => s.st === 'u').length; }
 
@@ -245,7 +302,8 @@ function draw(now) {
     const b = s.box, x = ox + b.x * k, y = oy + b.y * k, w = b.width * k, h = Math.max(b.height * k, 10 * devicePixelRatio);
     og.lineWidth = 4 * devicePixelRatio; og.strokeStyle = COLOR[s.st]; og.strokeRect(x, y, w, h);
     og.fillStyle = COLOR[s.st]; og.beginPath(); og.arc(x + w / 2, y - 22 * devicePixelRatio, 16 * devicePixelRatio, 0, 7); og.fill();
-    if (s.st === 's') { og.font = `800 ${22 * devicePixelRatio}px system-ui`; og.fillStyle = '#fff'; og.textAlign = 'center'; og.fillText('GRAB', x + w / 2, y - 46 * devicePixelRatio); }
+    if (s.st !== 'u') { og.font = `800 ${20 * devicePixelRatio}px system-ui`; og.fillStyle = '#fff'; og.textAlign = 'center'; og.strokeStyle = '#000'; og.lineWidth = 4 * devicePixelRatio;
+      const txt = (s.st === 's' ? 'SOLD OUT' : 'LIVE') + (s.how === 'name' ? ' ?' : ''); og.strokeText(txt, x + w / 2, y - 46 * devicePixelRatio); og.fillText(txt, x + w / 2, y - 46 * devicePixelRatio); }
   }
 }
 
@@ -262,9 +320,9 @@ async function loop() {
     try { hits = await detector.detect(fc); } catch (e) { detErr = String(e && e.message || e); }
     const now = performance.now(); detMs += now - a; frames++;
     for (const h of hits) onHit(h.rawValue, h.boundingBox, now);
-    draw(now);
+    boxTick(now); draw(now);
     raw += hits.length; $('sub').textContent = `${Math.round((now - t0) / 1000)}s · ${Math.round(detMs / frames)}ms · ${raw} reads` + (detErr ? ' · ' + detErr.slice(0, 40) : '');
-    const msg = now < fastUntil ? 'Slow down' : innerHeight > innerWidth ? 'Turn the phone sideways' : '';
+    const msg = boxNow ? '' : now < fastUntil ? 'Slow down' : innerHeight > innerWidth ? 'Turn the phone sideways' : '';
     $('warn').textContent = msg; $('warn').style.display = msg ? 'block' : 'none';
   }
 }
@@ -277,6 +335,8 @@ addEventListener('devicemotion', (e) => {
 
 async function start() {
   $('err').textContent = '';
+  if (!TEST && !storeId()) { $('err').textContent = 'Pick the store first.'; return; }
+  if (!scanNow) { scanNow = 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); scanStore = storeId(); LS.set('store', scanStore); }
   try {
     if (!detector) await getReader();
     stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 }, frameRate: { ideal: 30 } } });
@@ -319,61 +379,101 @@ $('go').onclick = start;
 $('again').onclick = start;
 $('cancel').onclick = () => { stop(); $('start').hidden = false; };
 
-// ---- results: shown on the phone, then sent back to the claude.ai page inside the link ----
-function payload() {
+// ---- results: saved as you go, sent through the relay, kept until the laptop confirms ----
+let scanNow = null, scanStore = null;
+const scanId = () => scanNow;
+function payload(final) {
   const a = sure().sort((x, y) => x.first - y.first);
-  return { v: VERSION, mode, store: store.id, at: new Date().toISOString(), secs: Math.round((performance.now() - t0) / 1000), reader: readerName,
-    frames, msPerFrame: frames ? Math.round(detMs / frames) : null, w: fc.width, h: fc.height, vw: v.videoWidth || null, detErr,
-    diag, ocrErr, tags: a.map((s) => ({ t: s.t, st: s.st, n: s.n, at: Math.round(s.first / 100) / 10, bw: s.bw, sharp: s.sharp, nm: s.name || '', nc: s.nameConf || 0 })),
-    // Pictures only where the name did not read (a name strip, ~3 KB); red tags first in code().
-    crops: Object.fromEntries(a.filter((s) => s.best && !(s.name && s.name.split(' ').length >= 2 && s.nameConf >= 60)).slice(0, 40)
-      .map((s) => [s.t, nameStrip(s.best, 1).toDataURL('image/jpeg', 0.6).split(',')[1]])) };
+  return { v: VERSION, id: scanNow, store: scanStore, at: new Date().toISOString(), final: !!final, secs: Math.round((performance.now() - t0) / 1000), reader: readerName,
+    frames, msPerFrame: frames ? Math.round(detMs / frames) : null, w: fc.width, h: fc.height, vw: v.videoWidth || null, detErr, listAt: ST && ST.builtAt || null,
+    diag, ocrErr, tags: a.map((s) => ({ t: s.t, n: s.n, at: Math.round(s.first / 100) / 10, bw: s.bw, sharp: s.sharp, nm: s.name || '', nc: s.nameConf || 0,
+      pid: s.pid || null, how: s.how || null, sc: s.sc, st: s.st, box: !!s.boxDone })),
+    // Tags not linked yet: the whole tag picture (~15 KB), so the laptop can read its printed UPC once and link it for good.
+    crops: final ? Object.fromEntries(a.filter((s) => s.best && s.how !== 'tag' && s.how !== 'notours').slice(0, 60).map((s) => [s.t, s.best.cv.toDataURL('image/jpeg', 0.6).split(',')[1]])) : {} };
 }
+// Draft: the tags so far, every new tag. An app that is closed mid-scan is sent the next time the page opens.
+function saveDraft() { if (TEST || !scanNow) return; LS.set('draft', payload(false)); }
+function draftOnOpen() {
+  const d = LS.get('draft', null); if (!d || !d.id) return;
+  if (Date.now() - Date.parse(d.at) < 20 * 60000) return; // maybe still scanning in another tab; leave it
+  LS.set('draft', null); if ((d.tags || []).length) outAdd({ key: 'scan-' + d.id, scanId: d.id, file: 'scan-' + d.id + '.json', blob: new Blob([JSON.stringify(d)], { type: 'application/json' }), type: 'application/json', n: d.tags.length });
+}
+
+// Outbox in IndexedDB: { key, scanId, file, blob, type, at, sentAt, tries, err, acked }.
+let dbP = null;
+function db() { return dbP || (dbP = new Promise((ok, no) => { const r = indexedDB.open('shelfscan', 1); r.onupgradeneeded = () => r.result.createObjectStore('out', { keyPath: 'key' }); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); })); }
+async function tx(mode, f) { const d = await db(); return new Promise((ok, no) => { const t = d.transaction('out', mode), st = t.objectStore('out'); const r = f(st); t.oncomplete = () => ok(r && r.result); t.onerror = () => no(t.error); }); }
+const outAll = () => tx('readonly', (st) => st.getAll());
+async function outAdd(item) { item.at = item.at || new Date().toISOString(); item.tries = 0; await tx('readwrite', (st) => st.put(item)); renderOutbox(); pump(); }
+let pumping = false;
+async function pump() {
+  if (pumping || TEST) return; pumping = true;
+  try { const all = await outAll(); const now = Date.now();
+    // Scan records first (small, matter most), then box photos. Resend anything the laptop has not confirmed in 2.5 h (relay keeps files 3 h).
+    const due = all.filter((x) => !x.acked && x.blob && (!x.sentAt || now - Date.parse(x.sentAt) > 2.5 * 3600000)).sort((a, b) => (a.file.startsWith('scan') ? 0 : 1) - (b.file.startsWith('scan') ? 0 : 1));
+    for (const x of due) {
+      try { const r = await fetch(RELAY, { method: 'PUT', body: x.blob, headers: { Filename: x.file } }); if (!r.ok) throw new Error('relay HTTP ' + r.status);
+        x.sentAt = new Date().toISOString(); x.err = ''; }
+      catch (e) { x.err = String(e && e.message || e).slice(0, 80); x.tries = (x.tries || 0) + 1; }
+      await tx('readwrite', (st) => st.put(x)); renderOutbox();
+      if (x.err) break; // no signal: stop here, try again soon
+    } }
+  finally { pumping = false; }
+}
+async function ackFromStatus(st) {
+  const got = (st && st.got) || {}; if (!Object.keys(got).length) return;
+  const all = await outAll(); let ch = false;
+  for (const x of all) if (!x.acked && got[x.scanId] && (got[x.scanId].files || []).includes(x.file)) { x.acked = got[x.scanId].at; x.blob = null; ch = true; await tx('readwrite', (s2) => s2.put(x)); }
+  // Old confirmed rows: keep 3 days so the screen can say so, then drop.
+  for (const x of all) if (x.acked && Date.now() - Date.parse(x.acked) > 3 * 864e5) { await tx('readwrite', (s2) => s2.delete(x.key)); ch = true; }
+  if (ch) renderOutbox();
+}
+// One line per scan: what happened to it. Red when a send failed, so nothing is lost without him knowing.
+async function renderOutbox() {
+  let all = []; try { all = await outAll(); } catch (e) { $('outbox').textContent = 'Phone storage is off: scans cannot be kept. ' + e; return; }
+  const by = {}; for (const x of all) (by[x.scanId] = by[x.scanId] || []).push(x);
+  const lines = Object.entries(by).sort((a, b) => b[0].localeCompare(a[0])).slice(0, 5).map(([id, xs]) => {
+    const scan = xs.find((x) => x.file.startsWith('scan')), boxes = xs.filter((x) => x.file.startsWith('box')).length;
+    const err = xs.find((x) => x.err && !x.sentAt), waiting = xs.filter((x) => !x.sentAt).length, acked = xs.every((x) => x.acked);
+    const when = new Date(Date.parse((scan || xs[0]).at)).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    const what = (scan ? (scan.n || '') + ' tags' : 'scan in progress') + (boxes ? ', ' + boxes + ' box photo' + (boxes > 1 ? 's' : '') : '');
+    const cls = acked ? 'ok' : err ? 'bad' : '', txt = acked ? `✓ Laptop got it: ${what} (${when})` : err ? `Not sent yet: ${what} (${when}). ${err}. It keeps trying by itself.` : waiting ? `Sending… ${what} (${when})` : `Sent: ${what} (${when}). Waiting for the laptop to confirm.`;
+    return { cls, txt, id };
+  });
+  for (const box of [$('outbox'), $('sendState')]) { box.replaceChildren(); for (const l of lines) { if (box.id === 'sendState' && l.id !== scanNow && scanNow) continue; const d = document.createElement('div'); d.className = 'out ' + l.cls; d.textContent = l.txt; box.append(d); } }
+  $('retry').hidden = !lines.some((l) => l.cls === 'bad');
+}
+
 $('done').onclick = async () => { $('start').hidden = true;
-  stop(); $('sumH').textContent = 'Reading tag names…'; $('sumP').textContent = ''; $('sumList').replaceChildren(); $('send').disabled = true; $('sum').hidden = false;
-  await readAllNames((i, n) => { $('sumH').textContent = `Reading tag names… ${i} of ${n}`; });
-  $('send').disabled = false;
-  const p = payload(); localStorage.setItem('lastScan', JSON.stringify(p));
-  const s = p.tags.filter((x) => x.st === 's').length;
-  $('sumH').textContent = `${p.tags.length} tags read`;
-  $('sumP').textContent = s ? `${s} sold out on eBay: grab them. Send so they go back on eBay and the sightings are saved.` : 'Send so the sightings are saved and new tags get linked.';
-  const list = $('sumList'); list.replaceChildren();
-  const ORDER = { s: 0, u: 1, l: 2 };
+  if (boxNow) finishBox();
+  stop(); $('sumH').textContent = 'Reading tag names…'; $('sumP').textContent = ''; $('sumList').replaceChildren(); $('sum').hidden = false;
+  // Names: at most 15 s more (the reader may still be loading on a slow phone); tags without a name send their picture.
+  await Promise.race([readAllNames((i, n) => { $('sumH').textContent = `Reading tag names… ${i} of ${n}`; }), new Promise((r) => setTimeout(r, 15000))]);
+  for (const s of sure()) classify(s);
+  const p = payload(true);
+  if (!TEST && p.tags.length) await outAdd({ key: 'scan-' + p.id, scanId: p.id, file: 'scan-' + p.id + '.json', blob: new Blob([JSON.stringify(p)], { type: 'application/json' }), type: 'application/json', n: p.tags.length });
+  LS.set('draft', null);
+  const so = p.tags.filter((x) => x.st === 's'), ours = p.tags.filter((x) => x.st !== 'u');
+  $('sumH').textContent = `${p.tags.length} tags · ${ours.length} ours · ${so.length} sold out`;
+  $('sumP').textContent = TEST ? 'Test mode: nothing sent.' : so.length ? `${so.filter((x) => x.box).length} of ${so.length} sold-out tags have a box photo. The laptop checks the photos; a sure match puts the listing back on eBay.` : 'Saved. The laptop links new tags from their pictures.';
+  const list = $('sumList'); list.replaceChildren(); const ORDER = { s: 0, l: 1, u: 2 };
   for (const t of [...p.tags].sort((a, b) => ORDER[a.st] - ORDER[b.st])) { const r = document.createElement('div'); r.className = 'row ' + t.st; const im = document.createElement('img'); im.alt = ''; const sb = seen[t.t] && seen[t.t].best; if (sb) im.src = nameStrip(sb, 1).toDataURL('image/jpeg', 0.7); else im.hidden = true;
-    const d = document.createElement('div'); d.textContent = `${t.nm || '(name not read: picture sent)'} · ${t.t} · ${t.st === 's' ? 'SOLD OUT: grab' : t.st === 'l' ? 'live' : 'new tag'}`; r.append(im, d); list.append(r); }
+    const d = document.createElement('div'), pn = t.pid && BYPID[t.pid] ? BYPID[t.pid].n : '';
+    d.textContent = (t.st === 's' ? 'SOLD OUT' + (t.box ? ' · 📷 boxes' : ' · no box photo') : t.st === 'l' ? 'Live' : 'Not ours') + (t.how === 'name' ? ' (by name, ?)' : '') + ' · ' + (pn || t.nm || 'name not read') + ' · ' + t.t; r.append(im, d); list.append(r); }
   if (ocrErr) $('sumP').textContent += ' Name reader: ' + ocrErr;
-  $('sum').hidden = false;
+  // Next scan starts fresh.
+  for (const k of Object.keys(seen)) delete seen[k]; t0 = 0; frames = 0; detMs = 0; raw = 0; scanNow = null; $('chips').replaceChildren(); counts();
 };
-// claude.ai passes only a plain #name (letters, digits, hyphens) into a page (artifacts guide; 12-07 phone test:
-// #scan=... arrived empty). So the scan rides as #ss3-<meta>-<tag><s|l|u><reads>w<width>-... with no pictures.
-function compact(p) {
-  const d = p.diag || {}, c = d.cap || {}, fl = 'z' + Math.round(((c.zoom && c.zoom.max) || 1) * 10) + 'e' + ((c.exposureMode || []).includes('manual') ? 1 : 0) + 's' + (d.sharpUsed ? 1 : 0);
-  const meta = ['ss3', Math.round(Date.parse(p.at) / 1000).toString(36), String(p.store || 'na').replace(/[^A-Za-z0-9]/g, ''), p.secs | 0, p.frames | 0, p.msPerFrame | 0, (p.w | 0) + 'x' + (p.h | 0), p.reader === 'built-in' ? 'b' : 'z', fl];
-  return meta.concat((p.tags || []).map((t) => t.t + t.st + (t.n | 0).toString(36) + 'w' + (t.bw | 0).toString(36))).join('-');
-}
-// The scan goes to the claude.ai page by YOUR paste: claude.ai strips data from links (12-07 phone tests: #scan=...
-// and #ss3-... both arrived empty) and pages there cannot read the clipboard, but a paste always works.
-// Code = SS4:<numbers>&c=<tag>.<picture>...&end=1 (numbers first, each picture stands alone, capped at CAP).
-const CAP = 48 * 1024;
-function code(p) {
-  const { crops, ...meta } = p, order = [...(p.tags || [])].sort((a, b) => (a.st === 's' ? 0 : 1) - (b.st === 's' ? 0 : 1));
-  let s = 'SS4:' + b64u.enc(JSON.stringify(meta)), left = 0;
-  for (const t of order) { const c = crops && crops[t.t]; if (!c) continue; const part = '&c=' + t.t + '.' + c.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-    if (s.length + part.length > CAP) { left++; continue; } s += part; }
-  if (left) s += '&left=' + left;
-  return s + '&end=1';
-}
-async function send(p) {
-  const c = code(p); try { localStorage.setItem('lastCode', c); } catch (e) {}
-  try { await navigator.clipboard.writeText(c); }
-  catch (e) { $('sendNote').textContent = 'Could not copy the scan (' + (e && e.name || e) + '). Tap Send again.'; return; }
-  $('sendNote').textContent = 'Copied. On the page that opens: tap the box, then Paste.';
-  setTimeout(() => { location.href = BACK + '#' + compact(p); }, 700);
-}
 $('doneStart').onclick = () => $('done').onclick();
-$('send').onclick = () => send(JSON.parse(localStorage.getItem('lastScan')));
-$('resend').onclick = () => send(JSON.parse(localStorage.getItem('lastScan')));
-$('resendLite').onclick = () => { const p = JSON.parse(localStorage.getItem('lastScan')); p.crops = {}; send(p); };
+$('retry').onclick = async () => { const all = await outAll(); for (const x of all) if (!x.acked && x.err) { x.sentAt = null; await tx('readwrite', (st) => st.put(x)); } pump(); };
+$('storeSel').onchange = () => LS.set('store', $('storeSel').value);
+addEventListener('online', pump);
+setInterval(() => { if (!running) { loadStatus(); pump(); } }, 60000);
+setInterval(() => { if (running) pump(); }, 20000);
+
+if (ST) useStatus(ST);
+showWho(); loadStatus().then(() => { nearestStore(); draftOnOpen(); pump(); });
+if (TEST) $('storeSel').closest('.pick').hidden = true;
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 }
