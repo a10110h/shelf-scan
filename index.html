@@ -455,7 +455,7 @@ $('done').onclick = async () => { $('start').hidden = true;
   LS.set('draft', null);
   const so = p.tags.filter((x) => x.st === 's'), ours = p.tags.filter((x) => x.st !== 'u');
   $('sumH').textContent = `${p.tags.length} tags · ${ours.length} ours · ${so.length} sold out`;
-  $('sumP').textContent = TEST ? 'Test mode: nothing sent.' : so.length ? `${so.filter((x) => x.box).length} of ${so.length} sold-out tags have a box photo. The laptop checks the photos; a sure match puts the listing back on eBay.` : 'Saved. The laptop links new tags from their pictures.';
+  $('sumP').textContent = TEST ? 'Test mode: nothing sent.' : so.length ? `${so.filter((x) => x.box).length} of ${so.length} sold-out tags have a box photo. The laptop checks each photo against Safeway; a match comes back as a Restock card on the Safeway Run page.` : 'Saved. The laptop links new tags from their pictures.';
   const list = $('sumList'); list.replaceChildren(); const ORDER = { s: 0, l: 1, u: 2 };
   for (const t of [...p.tags].sort((a, b) => ORDER[a.st] - ORDER[b.st])) { const r = document.createElement('div'); r.className = 'row ' + t.st; const im = document.createElement('img'); im.alt = ''; const sb = seen[t.t] && seen[t.t].best; if (sb) im.src = nameStrip(sb, 1).toDataURL('image/jpeg', 0.7); else im.hidden = true;
     const d = document.createElement('div'), pn = t.pid && BYPID[t.pid] ? BYPID[t.pid].n : '';

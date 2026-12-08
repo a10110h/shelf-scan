@@ -10,6 +10,8 @@
     SFTGL: ['SOFTGELS'], SG: ['SOFTGELS'], LIQ: ['LIQUID'], CHWBL: ['CHEWABLE'], MULTI: ['MULTIVITAMIN'], VIT: ['VITAMIN'], XS: ['EXTRA'], ES: ['EXTRA'], MS: ['MAXIMUM'], ORIG: ['ORIGINAL'],
     W: ['WITH'], WMN: ['WOMENS', 'WOMEN'], MNS: ['MENS', 'MEN'], DEO: ['DEODORANT'], APDO: ['ANTIPERSPIRANT'], AP: ['ANTIPERSPIRANT'], BDY: ['BODY'], LOT: ['LOTION'], CLNSR: ['CLEANSER'],
     MOIST: ['MOISTURIZING', 'MOISTURIZER'], SNSTV: ['SENSITIVE'], SENS: ['SENSITIVE'], NS: ['NIGHT', 'NIGHTSHIFT'], NGT: ['NIGHT'], DAY: ['DAY', 'DAYTIME'] };
+  // Words that make a different product of the same line: on our product but nowhere on the tag = probably not ours.
+  const VARIANT = new Set(['DAY', 'NIGHT', 'NIGHTTIME', 'DAYTIME', 'PM', 'KIDS', 'CHILDRENS', 'CHILDREN', 'INFANTS', 'JUNIOR', 'SEVERE', 'SINUS', 'EXTRA', 'SENSITIVE', 'UNSCENTED', 'MEN', 'MENS', 'WOMEN', 'WOMENS', 'SPORT', 'CLINICAL', 'DM', 'D', 'NIGHTSHIFT', 'CHERRY', 'BERRY', 'GRAPE', 'ORANGE', 'MINT', 'LAVENDER', 'VANILLA', 'COCONUT', 'SPF']);
   const norm = (s) => String(s || '').toUpperCase().replace(/'S\b/g, 'S').replace(/[’']/g, '').replace(/(\d),(\d{3})/g, '$1$2');
   const words = (s) => norm(s).split(/[^A-Z0-9]+/).filter(Boolean);
   // Numbers that tell sizes apart: 20CT, 5MG, 8 FZ, 90 CT, 2000MG -> "20", "5", "8", "90", "2000".
@@ -26,7 +28,7 @@
   function prep(products) {
     const out = products.map((p) => {
       const ws = words(p.n).filter((w) => !STOP.has(w) && /[A-Z]/.test(w));
-      return { p, ws: [...new Set(ws)], first: ws[0] || '', nums: nums(p.n) };
+      const all = words(p.n); return { p, ws: [...new Set(ws.concat(all.filter((w) => VARIANT.has(w))))], vw: [...new Set(all.filter((w) => VARIANT.has(w)))], first: ws[0] || '', nums: nums(p.n) };
     });
     // Rare words count more: a brand word shared by 3 products tells less than a flavor word in one.
     const df = {}; for (const x of out) for (const w of x.ws) df[w] = (df[w] || 0) + 1;
@@ -41,18 +43,20 @@
     if (tw.length < 1) return null;
     const scored = [];
     for (const x of prepared) {
-      let s = 0, hits = 0, firstHit = false;
+      let s = 0, hits = 0, firstHit = false; const used = new Set();
       for (const t of tw) {
         let b = 0, bw = '';
         for (const alt of t) for (const w of x.ws) { const v = stands(alt, w); if (v > b) { b = v; bw = w; } }
-        if (b) { s += b * (0.5 + x.idf[bw]); hits++; if (bw === x.first) firstHit = true; }
+        if (b) { s += b * (0.5 + x.idf[bw]); hits++; used.add(bw); if (bw === x.first) firstHit = true; }
       }
       if (!hits) continue;
       let numHit = 0, numMiss = 0; for (const n of tn) { if (x.nums.has(n)) numHit++; else numMiss++; }
       s += numHit * 0.6 - numMiss * 0.3;
       // Words on the tag that match nothing in the product: a different product (a flavor or line we don't sell).
-      s -= (tw.length - hits) * 0.35;
+      // A real word (4+ letters: a scent, flavor or line) costs more than a short abbreviation the reader may have mangled.
+      for (const t of tw) if (!t.some((alt) => used.has(alt)) && !x.ws.some((w) => t.some((alt) => stands(alt, w)))) s -= t[0].length >= 4 ? 0.6 : 0.3;
       if (firstHit) s += 0.4;
+      for (const w of x.vw) if (!used.has(w)) s -= 0.7;
       scored.push({ x, s, hits });
     }
     if (!scored.length) return null;
