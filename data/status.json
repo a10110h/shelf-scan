@@ -248,8 +248,7 @@
   },
   {
    "pid": "971413196",
-   "n": "Kinder Countdown Calendar Chocolate Advent Joy & Friends Holiday, 3",
-   "o": 1
+   "n": "Kinder Countdown Calendar Chocolate Advent Joy & Friends Holiday, 3"
   },
   {
    "pid": "960069385",
@@ -425,8 +424,7 @@
   },
   {
    "pid": "971225855",
-   "n": "Lindt LINDOR Chocolate Truffles Assorted, Individually Wrapped, 3 Pack",
-   "o": 1
+   "n": "Lindt LINDOR Chocolate Truffles Assorted, Individually Wrapped, 3 Pack"
   },
   {
    "pid": "970026488",
@@ -435,8 +433,7 @@
   },
   {
    "pid": "971413200",
-   "n": "Russell Stover Holiday Toffee Chocolate Gift Box Christmas in Milk 3",
-   "o": 1
+   "n": "Russell Stover Holiday Toffee Chocolate Gift Box Christmas in Milk 3"
   },
   {
    "pid": "960495251",
@@ -843,7 +840,8 @@
   },
   {
    "pid": "960055191",
-   "n": "Vicks DayQuil Cold & Flu Multi-Symptom Non-Drowsy LiquiCaps, 72 Count"
+   "n": "Vicks DayQuil Cold & Flu Multi-Symptom Non-Drowsy LiquiCaps, 72 Count",
+   "o": 1
   },
   {
    "pid": "158400089",
@@ -2610,7 +2608,7 @@
   "58050724": "970557334"
  },
  "got": {},
- "listBuiltAt": "2026-12-14T00:45:53.321Z",
+ "listBuiltAt": "2026-12-14T08:10:34.117Z",
  "stores": [
   {
    "id": "2913",
@@ -2711,5 +2709,5 @@
    "lng": -104.80264
   }
  ],
- "builtAt": "2026-12-14T06:50:02.201Z"
+ "builtAt": "2026-12-14T08:15:02.499Z"
 }
