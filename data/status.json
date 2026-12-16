@@ -686,7 +686,8 @@
   },
   {
    "pid": "970449540",
-   "n": "Aveeno Daily Moisturizing Body Oil Mist, Oat & Jojoba, 3 Pack 6.7 fl oz"
+   "n": "Aveeno Daily Moisturizing Body Oil Mist, Oat & Jojoba, 3 Pack 6.7 fl oz",
+   "o": 1
   },
   {
    "pid": "971423237",
@@ -1964,7 +1965,8 @@
   },
   {
    "pid": "970468351",
-   "n": "CeraVe Resurfacing Retinol Face Serum for Post Acne Marks, 3 Pack 1 fl"
+   "n": "CeraVe Resurfacing Retinol Face Serum for Post Acne Marks, 3 Pack 1 fl",
+   "o": 1
   },
   {
    "pid": "971289623",
@@ -1972,7 +1974,8 @@
   },
   {
    "pid": "970469662",
-   "n": "Cetaphil Rich Hydrating Face Cream, Fragrance Free, Dry Skin, 2 Pack"
+   "n": "Cetaphil Rich Hydrating Face Cream, Fragrance Free, Dry Skin, 2 Pack",
+   "o": 1
   },
   {
    "pid": "971300622",
@@ -2740,7 +2743,7 @@
   "58050724": "970557334"
  },
  "got": {},
- "listBuiltAt": "2026-12-15T21:36:33.384Z",
+ "listBuiltAt": "2026-12-16T00:25:58.979Z",
  "stores": [
   {
    "id": "2913",
@@ -2841,5 +2844,5 @@
    "lng": -104.80264
   }
  ],
- "builtAt": "2026-12-15T21:40:02.036Z"
+ "builtAt": "2026-12-16T00:30:02.357Z"
 }
