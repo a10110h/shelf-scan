@@ -440,7 +440,7 @@ async function pump() {
       // Each file goes to the relay it was made for. No signal: stop and try soon. The relay saying no (busy, 429):
       // that file waits longer each time (30 s, 1, 2, 4 ... 30 min) and the rest still go.
       let net = false;
-      try { const r = await fetch(x.relay || RELAY, { method: 'PUT', body: x.blob, headers: { Filename: x.file } }); if (!r.ok) throw Object.assign(new Error('the relay said ' + r.status), { http: true });
+      try { const r = await fetch(x.relay || RELAY, { method: 'PUT', body: x.blob, headers: { Filename: x.file }, signal: AbortSignal.timeout(x.file.startsWith('scan') ? 30000 : 90000) }); // 12-16: a send that never answered left every scan on "Sending…" all night if (!r.ok) throw Object.assign(new Error('the relay said ' + r.status), { http: true });
         x.sentAt = new Date().toISOString(); x.err = ''; x.nextAt = 0; }
       catch (e) { net = !e.http; x.err = net ? 'no signal' : String(e.message).slice(0, 60); x.tries = (x.tries || 0) + 1; x.nextAt = net ? 0 : now + Math.min(1800000, 30000 * 2 ** Math.min(6, x.tries - 1)); }
       await tx('readwrite', (st) => st.put(x)); renderOutbox();
