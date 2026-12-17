@@ -1,5 +1,5 @@
 // Offline copy of the scanner so it opens in a store with no signal. Bump CACHE when files change.
-const CACHE = 'shelf-scan-14';
+const CACHE = 'shelf-scan-15';
 const FILES = ['./', 'index.html', 'manifest.json', 'match.js', 'vendor/zxing-reader.js', 'vendor/zxing_reader.wasm'];
 // The name reader (~11 MB) is fetched in the background after install, so a first scan with no signal still reads names.
 const OCR = ['vendor/ocr/tesseract.min.js', 'vendor/ocr/worker.min.js', 'vendor/ocr/tesseract-core-simd-lstm.wasm.js', 'vendor/ocr/tesseract-core-lstm.wasm.js', 'vendor/ocr/eng.traineddata.gz'];

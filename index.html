@@ -98,7 +98,11 @@ const VERSION = 'scan-13';
 // phone keeps every scan until the laptop lists it in status.json "got", and sends it again if it was not picked up.
 // ?relay=bwbscan-... only for laptop tests; a malformed one sends nothing (never the real topic by accident).
 const RP = location.search.match(/[?&]relay=([^&]*)/), RELAY_OK = !RP || /^bwbscan-[a-z0-9-]{6,60}$/.test(RP[1]);
-const RELAY = 'https://ntfy.sh/' + (RP && RELAY_OK ? RP[1] : 'bwb-shelfscan-fda175c6676183d1e1868763');
+// 12-16: ntfy.sh now refuses every send from a web page (403 "blocked"), so scans go to our own Cloudflare relay
+// (tools/scan/relay in the BigWinBuys repo), same shape. Scans saved on the phone for ntfy are sent there too.
+const RELAY_BASE = 'https://bwb-scan-relay.bwbscan.workers.dev/';
+const RELAY = RELAY_BASE + (RP && RELAY_OK ? RP[1] : 'bwb-shelfscan-fda175c6676183d1e1868763');
+const relayOf = (x) => (x.relay || RELAY).replace('https://ntfy.sh/', RELAY_BASE);
 // Stores, in case the product list never loads (first open with no signal): scanning and sending still work.
 const STORES0 = [{"id":"2913","city":"Fort Collins","addr":"2160 W Drake Rd Unit 6","lat":40.55439,"lng":-105.11696},{"id":"1552","city":"Fort Collins","addr":"1426 E Harmony Rd","lat":40.52512,"lng":-105.05196},{"id":"876","city":"Fort Collins","addr":"731 S Lemay Ave","lat":40.57729,"lng":-105.05961},{"id":"914","city":"Loveland","addr":"2321 W Eisenhower Blvd","lat":40.40875,"lng":-105.10966},{"id":"804","city":"Loveland","addr":"1451 W Eisenhower Blvd","lat":40.40848,"lng":-105.09811},{"id":"1791","city":"Windsor","addr":"1535 Main St","lat":40.47815,"lng":-104.92805},{"id":"2918","city":"Greeley","addr":"3526 W 10th St","lat":40.42121,"lng":-104.7363},{"id":"2666","city":"Greeley","addr":"4548 Centerplace Dr","lat":40.39434,"lng":-104.75275},{"id":"920","city":"Estes Park","addr":"451 E Wonderview Ave","lat":40.38025,"lng":-105.5168},{"id":"2910","city":"Longmont","addr":"1632 Hover Rd","lat":40.18791,"lng":-105.12939},{"id":"1116","city":"Longmont","addr":"1050 Ken Pratt Blvd","lat":40.15363,"lng":-105.10937},{"id":"1828","city":"Firestone","addr":"8134 Colorado Blvd","lat":40.11905,"lng":-104.93974},{"id":"1667","city":"Erie","addr":"3333 Arapahoe Rd N #B","lat":40.01694,"lng":-105.10085},{"id":"2667","city":"Cheyenne","addr":"700 S Greeley Hwy","lat":41.111,"lng":-104.80264}];
 const TEST = /[?&]test=1/.test(location.search);
@@ -440,7 +444,7 @@ async function pump() {
       // Each file goes to the relay it was made for. No signal: stop and try soon. The relay saying no (busy, 429):
       // that file waits longer each time (30 s, 1, 2, 4 ... 30 min) and the rest still go.
       let net = false;
-      try { const r = await fetch(x.relay || RELAY, { method: 'PUT', body: x.blob, headers: { Filename: x.file }, signal: AbortSignal.timeout(x.file.startsWith('scan') ? 30000 : 90000) }); // 12-16: a send that never answered left every scan on "Sending…" all night if (!r.ok) throw Object.assign(new Error('the relay said ' + r.status), { http: true });
+      try { const r = await fetch(relayOf(x), { method: 'PUT', body: x.blob, headers: { Filename: x.file }, signal: AbortSignal.timeout(x.file.startsWith('scan') ? 30000 : 90000) }); // 12-16: a send that never answered left every scan on "Sending…" all night if (!r.ok) throw Object.assign(new Error('the relay said ' + r.status), { http: true });
         x.sentAt = new Date().toISOString(); x.err = ''; x.nextAt = 0; }
       catch (e) { net = !e.http; x.err = net ? 'no signal' : String(e.message).slice(0, 60); x.tries = (x.tries || 0) + 1; x.nextAt = net ? 0 : now + Math.min(1800000, 30000 * 2 ** Math.min(6, x.tries - 1)); }
       await tx('readwrite', (st) => st.put(x)); renderOutbox();
