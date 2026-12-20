@@ -2974,51 +2974,7 @@
   "53451433": "x",
   "58050724": "970557334"
  },
- "got": {
-  "smxr3hnetaprm": {
-   "at": "2026-12-17T06:45:55.206Z",
-   "files": [
-    "box-smxr3hnetaprm-59500114.jpg",
-    "scan-smxr3hnetaprm.json"
-   ]
-  },
-  "smxr3gdy4d2b4": {
-   "at": "2026-12-17T06:45:55.635Z",
-   "files": [
-    "scan-smxr3gdy4d2b4.json"
-   ]
-  },
-  "smxr3iknpgck1": {
-   "at": "2026-12-17T06:45:55.640Z",
-   "files": [
-    "scan-smxr3iknpgck1.json"
-   ]
-  },
-  "smxr3k9fqhs2w": {
-   "at": "2026-12-17T06:45:55.652Z",
-   "files": [
-    "scan-smxr3k9fqhs2w.json"
-   ]
-  },
-  "smxr3lnq6u0u3": {
-   "at": "2026-12-17T06:45:55.662Z",
-   "files": [
-    "scan-smxr3lnq6u0u3.json"
-   ]
-  },
-  "smxr3ms57oyei": {
-   "at": "2026-12-17T06:45:55.673Z",
-   "files": [
-    "scan-smxr3ms57oyei.json"
-   ]
-  },
-  "smxr3o32w8vyh": {
-   "at": "2026-12-17T06:45:55.678Z",
-   "files": [
-    "scan-smxr3o32w8vyh.json"
-   ]
-  }
- },
+ "got": {},
  "listBuiltAt": "2026-12-19T17:58:18.628Z",
  "stores": [
   {
@@ -3120,5 +3076,5 @@
    "lng": -104.80264
   }
  ],
- "builtAt": "2026-12-20T06:10:02.435Z"
+ "builtAt": "2026-12-20T06:50:02.481Z"
 }
