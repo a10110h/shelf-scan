@@ -31,7 +31,8 @@
   },
   {
    "pid": "960447829",
-   "n": "Vicks NyQuil Severe Cold & Flu Nighttime LiquiCaps, 72 Count (3 x 24)"
+   "n": "Vicks NyQuil Severe Cold & Flu Nighttime LiquiCaps, 72 Count (3 x 24)",
+   "o": 1
   },
   {
    "pid": "970557334",
@@ -2743,7 +2744,7 @@
   "58050724": "970557334"
  },
  "got": {},
- "listBuiltAt": "2026-12-21T21:17:50.935Z",
+ "listBuiltAt": "2026-12-22T03:33:23.305Z",
  "stores": [
   {
    "id": "2913",
@@ -2844,5 +2845,5 @@
    "lng": -104.80264
   }
  ],
- "builtAt": "2026-12-22T03:25:02.018Z"
+ "builtAt": "2026-12-22T03:35:02.025Z"
 }
